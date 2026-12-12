@@ -44,8 +44,8 @@ Até a reexecução, o `baseline-verify` da v2.3.0 mostra AVISO "rode o baseline
 ## Verificação (SHA-256)
 
 ```
-41393d5c4e83c0bd992a050a69079cf8131459c7a1d8197a242c6163d0b2cc66  baseline.sh
-1d4bd0d360ee04acbb326ba898c6f88b3cfbba15c734f6624ce0e1b3bc011bf7  baseline-verify.sh
+6ad453d6eb52e1b33cdcb3999c7fe1076b1588e002b843244237c09ba52900d8  baseline.sh
+27a5b500e9307354c858caf9ad06994c4c589fee399fcb10f1aaee7c55a4f361  baseline-verify.sh
 ```
 
 ```bash

@@ -400,12 +400,12 @@ timer_efetivo() {
     | sed 's/^\*-\*-\* \([0-9][0-9]:[0-9][0-9]\):00$/\1/' | paste -sd, - | sed 's/,/, /g'
 }
 # Nome do drop-in que vence o do baseline: o ÚLTIMO, em ordem de nome (bytewise, como o systemd), com nome posterior a 10-baseline.conf e
-# com OnCalendar=. Vazio = nenhum. $1 (opcional) = arquivo a ignorar (o override.conf antigo do baseline, que vai ser migrado).
+# com OnCalendar=. Vazio = nenhum. $1 = arquivo a ignorar, ou "" (o override.conf antigo do baseline, que vai ser migrado).
 timer_quem_prevalece() {
   local d f nosso=${TIMER_ARQ##*/}
   for d in $TIMER_DIRS; do
     for f in "$d"/*.conf; do
-      [[ -f "$f" && "$f" != "$TIMER_ARQ" && "$f" != "${1:-}" ]] || continue
+      [[ -f "$f" && "$f" != "$TIMER_ARQ" && "$f" != "$1" ]] || continue
       grep -qE '^[[:space:]]*OnCalendar[[:space:]]*=' "$f" 2>/dev/null && printf '%s\n' "${f##*/}"
     done
   done | { cat; printf '%s\n' "$nosso"; } | LC_ALL=C sort -u | awk -v n="$nosso" 'f { u = $0 } $0 == n { f = 1 } END { if (u != "") print u }'
@@ -416,13 +416,13 @@ timer_estado() {
   TIMER_EF=$(timer_efetivo); TIMER_QUEM=""; TIMER_ESTADO=desconhecido
   [[ -n "$TIMER_EF" ]] || return 0
   if [[ "$TIMER_EF" == "$1" ]]; then TIMER_ESTADO=ok; return 0; fi
-  TIMER_QUEM=$(timer_quem_prevalece)
+  TIMER_QUEM=$(timer_quem_prevalece "")
   [[ -n "$TIMER_QUEM" ]] && TIMER_ESTADO=outro
   return 0
 }
-# Pacotes do Package-Blacklist que estão HOJE no 52baseline (separados por espaço; vazio = nenhum). Retorno 1 = arquivo ausente ou ilegível.
+# Pacotes do Package-Blacklist que estão HOJE no arquivo $1 (o 52baseline), separados por espaço; vazio = nenhum. Retorno 1 = arquivo ausente ou ilegível.
 segurar_do_disco() {
-  local arq=${1:-$APT_CONF_52} txt bloco
+  local arq=$1 txt bloco
   [[ -f "$arq" && -r "$arq" ]] || return 1
   txt=$(sed 's://.*$::' "$arq" 2>/dev/null | tr '\n' ' ') || return 1
   [[ "$txt" == *Package-Blacklist* ]] || return 0
@@ -458,7 +458,7 @@ timer_confere() { # $1 = HH:MM do baseline.env
 # Pacotes segurados: unbound na lista (a do disco; sem o 52baseline legível, a do baseline.env) é AVISO, nunca FALHA.
 segurar_confere_unbound() { # $1 = ATUALIZA_SEGURAR do baseline.env
   local hoje
-  hoje=$(segurar_do_disco) || hoje=$1
+  hoje=$(segurar_do_disco "$APT_CONF_52") || hoje=$1
   segurar_tem_unbound "$hoje" || return 0
   avs "Pacotes fora da atualização automática: $SEGURAR_AVISO_UNBOUND" false
 }

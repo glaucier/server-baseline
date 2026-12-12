@@ -851,12 +851,12 @@ timer_efetivo() {
     | sed 's/^\*-\*-\* \([0-9][0-9]:[0-9][0-9]\):00$/\1/' | paste -sd, - | sed 's/,/, /g'
 }
 # Nome do drop-in que vence o do baseline: o ÚLTIMO, em ordem de nome (bytewise, como o systemd), com nome posterior a 10-baseline.conf e
-# com OnCalendar=. Vazio = nenhum. $1 (opcional) = arquivo a ignorar (o override.conf antigo do baseline, que vai ser migrado).
+# com OnCalendar=. Vazio = nenhum. $1 = arquivo a ignorar, ou "" (o override.conf antigo do baseline, que vai ser migrado).
 timer_quem_prevalece() {
   local d f nosso=${TIMER_ARQ##*/}
   for d in $TIMER_DIRS; do
     for f in "$d"/*.conf; do
-      [[ -f "$f" && "$f" != "$TIMER_ARQ" && "$f" != "${1:-}" ]] || continue
+      [[ -f "$f" && "$f" != "$TIMER_ARQ" && "$f" != "$1" ]] || continue
       grep -qE '^[[:space:]]*OnCalendar[[:space:]]*=' "$f" 2>/dev/null && printf '%s\n' "${f##*/}"
     done
   done | { cat; printf '%s\n' "$nosso"; } | LC_ALL=C sort -u | awk -v n="$nosso" 'f { u = $0 } $0 == n { f = 1 } END { if (u != "") print u }'
@@ -867,13 +867,13 @@ timer_estado() {
   TIMER_EF=$(timer_efetivo); TIMER_QUEM=""; TIMER_ESTADO=desconhecido
   [[ -n "$TIMER_EF" ]] || return 0
   if [[ "$TIMER_EF" == "$1" ]]; then TIMER_ESTADO=ok; return 0; fi
-  TIMER_QUEM=$(timer_quem_prevalece)
+  TIMER_QUEM=$(timer_quem_prevalece "")
   [[ -n "$TIMER_QUEM" ]] && TIMER_ESTADO=outro
   return 0
 }
-# Pacotes do Package-Blacklist que estão HOJE no 52baseline (separados por espaço; vazio = nenhum). Retorno 1 = arquivo ausente ou ilegível.
+# Pacotes do Package-Blacklist que estão HOJE no arquivo $1 (o 52baseline), separados por espaço; vazio = nenhum. Retorno 1 = arquivo ausente ou ilegível.
 segurar_do_disco() {
-  local arq=${1:-$APT_CONF_52} txt bloco
+  local arq=$1 txt bloco
   [[ -f "$arq" && -r "$arq" ]] || return 1
   txt=$(sed 's://.*$::' "$arq" 2>/dev/null | tr '\n' ' ') || return 1
   [[ "$txt" == *Package-Blacklist* ]] || return 0
@@ -923,7 +923,7 @@ SEG_PADRAO=""; SEG_NOTA=""
 segurar_sugestao() { # $1 = valor salvo no baseline.env
   local salvo=$1 disco
   SEG_PADRAO=$salvo; SEG_NOTA=""
-  disco=$(segurar_do_disco) || return 0
+  disco=$(segurar_do_disco "$APT_CONF_52") || return 0
   val_pacotes "$disco" || return 0
   disco=$VALOR
   [[ "$(tr ' ' '\n' <<<"$disco" | sort -u)" == "$(tr ' ' '\n' <<<"$salvo" | sort -u)" ]] && return 0
@@ -1314,7 +1314,7 @@ echo "  Atualização auto ...: todo dia às $HORA (só segurança, sem reboot a
 if timer_antigo_do_baseline "$TIMER_ANTIGO"; then
   echo "                        (${TIMER_ANTIGO##*/} das versões anteriores do baseline vai para a pasta de cópias; o novo é ${TIMER_ARQ##*/}, de baixa prioridade)"
   x=$(timer_quem_prevalece "$TIMER_ANTIGO")
-else x=$(timer_quem_prevalece); fi
+else x=$(timer_quem_prevalece ""); fi
 [[ -n "$x" ]] && aviso "Atualização automática: o drop-in $x (nome posterior, com OnCalendar=) prevalece; o horário do baseline ($HORA) fica como reserva"
 echo "  Fora da auto .......: ${ATUALIZA_SEGURAR:-(nenhum)}"
 segurar_tem_unbound "$ATUALIZA_SEGURAR" && aviso "Fora da auto: $SEGURAR_AVISO_UNBOUND (a decisão é sua: o baseline não bloqueia)"
