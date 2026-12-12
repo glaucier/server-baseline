@@ -376,6 +376,71 @@ virt_confere() { # $1 = saída de systemd-detect-virt
   return 0
 }
 
+# ---- Atualização automática (timer e pacotes segurados): CÓPIA EXATA de baseline.sh (tests/run.sh confere que é idêntica) ----
+# O baseline grava o drop-in 10-baseline.conf, de BAIXA prioridade: o systemd lê os drop-ins em ordem de nome e o ÚLTIMO vence,
+# então o horário de um produto instalado depois (nome posterior) prevalece sem ninguém mover arquivo. NUNCA toca em drop-in de outro produto.
+APT_CONF_52=/etc/apt/apt.conf.d/52baseline
+TIMER_UNIT=apt-daily-upgrade.timer
+TIMER_DIR=/etc/systemd/system/$TIMER_UNIT.d
+TIMER_ARQ=$TIMER_DIR/10-baseline.conf
+TIMER_ANTIGO=$TIMER_DIR/override.conf            # nome que as versões ≤ 2.2.2 gravavam (vencia o drop-in de qualquer produto)
+TIMER_DIRS="$TIMER_DIR /run/systemd/system/$TIMER_UNIT.d /usr/lib/systemd/system/$TIMER_UNIT.d"
+# 0 = o arquivo $1 é EXATAMENTE o que as versões ≤ 2.2.2 gravavam (as quatro linhas, com qualquer HH:MM válido). Qualquer outro conteúdo não é do baseline.
+timer_antigo_do_baseline() {
+  local h
+  [[ -f "$1" && ! -L "$1" ]] || return 1
+  h=$(sed -n '3s/^OnCalendar=\*-\*-\* \([0-9][0-9]:[0-9][0-9]\)$/\1/p' "$1" 2>/dev/null)
+  [[ "$h" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || return 1
+  printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* %s\nRandomizedDelaySec=0\n' "$h" | cmp -s - "$1"
+}
+# Horário(s) que o systemd de fato usa: "03:30" (ou "03:30, 04:10" se um drop-in soma sem zerar; expressão inteira se não for HH:MM diário). Vazio = não deu para ler.
+timer_efetivo() {
+  systemctl show "$TIMER_UNIT" -p TimersCalendar 2>/dev/null \
+    | sed -n 's/^TimersCalendar={ *OnCalendar=\(.*[^ ]\) *; *next_elapse=.*$/\1/p' \
+    | sed 's/^\*-\*-\* \([0-9][0-9]:[0-9][0-9]\):00$/\1/' | paste -sd, - | sed 's/,/, /g'
+}
+# Nome do drop-in que vence o do baseline: o ÚLTIMO, em ordem de nome (bytewise, como o systemd), com nome posterior a 10-baseline.conf e
+# com OnCalendar=. Vazio = nenhum. $1 (opcional) = arquivo a ignorar (o override.conf antigo do baseline, que vai ser migrado).
+timer_quem_prevalece() {
+  local d f nosso=${TIMER_ARQ##*/}
+  for d in $TIMER_DIRS; do
+    for f in "$d"/*.conf; do
+      [[ -f "$f" && "$f" != "$TIMER_ARQ" && "$f" != "${1:-}" ]] || continue
+      grep -qE '^[[:space:]]*OnCalendar[[:space:]]*=' "$f" 2>/dev/null && printf '%s\n' "${f##*/}"
+    done
+  done | { cat; printf '%s\n' "$nosso"; } | LC_ALL=C sort -u | awk -v n="$nosso" 'f { u = $0 } $0 == n { f = 1 } END { if (u != "") print u }'
+}
+# Preenche TIMER_ESTADO: ok (o efetivo é o HH:MM $1, do baseline) | outro (TIMER_QUEM prevalece) | desconhecido; e TIMER_EF (o efetivo).
+TIMER_ESTADO=""; TIMER_EF=""; TIMER_QUEM=""
+timer_estado() {
+  TIMER_EF=$(timer_efetivo); TIMER_QUEM=""; TIMER_ESTADO=desconhecido
+  [[ -n "$TIMER_EF" ]] || return 0
+  if [[ "$TIMER_EF" == "$1" ]]; then TIMER_ESTADO=ok; return 0; fi
+  TIMER_QUEM=$(timer_quem_prevalece)
+  [[ -n "$TIMER_QUEM" ]] && TIMER_ESTADO=outro
+  return 0
+}
+
+# Atualização automática: o arquivo do baseline e o horário EFETIVO. Outro drop-in prevalecendo é AVISO (nunca FALHA).
+timer_confere() { # $1 = HH:MM do baseline.env
+  local h=$1 novo=${TIMER_ARQ##*/}
+  if grep -qx "OnCalendar=\*-\*-\* $h" "$TIMER_ARQ" 2>/dev/null; then
+    chk "Atualização automática às $h ($novo)" true
+  elif timer_antigo_do_baseline "$TIMER_ANTIGO" && grep -qx "OnCalendar=\*-\*-\* $h" "$TIMER_ANTIGO"; then
+    avs "Atualização automática às $h: ainda no ${TIMER_ANTIGO##*/} das versões ≤ 2.2.2, que prevalece sobre o drop-in de qualquer produto — rode o baseline para migrar para o $novo" false
+  else
+    chk "Atualização automática às $h ($TIMER_ARQ)" false
+  fi
+  timer_estado "$h"
+  case $TIMER_ESTADO in
+    ok)    chk "Horário efetivo da atualização automática: $h (o do baseline)" true;;
+    outro) avs "Horário efetivo da atualização automática: vale o de $TIMER_QUEM ($TIMER_EF); o do baseline ($h) fica como reserva" false;;
+    *) if [[ -n "$TIMER_EF" ]]; then avs "Horário efetivo da atualização automática: $TIMER_EF, não o do baseline ($h), e não identifiquei o arquivo que o define (veja: systemctl cat $TIMER_UNIT)" false
+       else avs "Horário efetivo da atualização automática: não consegui ler (systemctl show $TIMER_UNIT -p TimersCalendar)" false; fi;;
+  esac
+  return 0
+}
+
 # --- Cabeçalho: a versão DESTE verify e a de quem aplicou o padrão ---
 verify_cabecalho() {
   echo "=============================================================="
@@ -493,11 +558,11 @@ sec "Sistema"
 chk "Fuso horário $(e TZ_)"                          igual "$(timedatectl show -p Timezone --value)" "$(e TZ_)"
 chk "Nome do servidor $(e HOSTNAME_)"                igual "$(hostname)" "$(e HOSTNAME_)"
 chk "unattended-upgrades instalado"                   dpkg -s unattended-upgrades
-chk "Atualização automática às $HORA"                 grep -q "OnCalendar=\*-\*-\* $HORA" /etc/systemd/system/apt-daily-upgrade.timer.d/override.conf
+timer_confere "$HORA"
 chk "Timer apt-daily-upgrade ativo"                   systemctl is-active --quiet apt-daily-upgrade.timer
-chk "Sem reboot automático"                           grep -q 'Automatic-Reboot "false"' /etc/apt/apt.conf.d/52baseline
+chk "Sem reboot automático"                           grep -q 'Automatic-Reboot "false"' "$APT_CONF_52"
 for pk in $(e ATUALIZA_SEGURAR); do
-  chk "$pk fora da atualização automática"            grep -q "\"$pk\";" /etc/apt/apt.conf.d/52baseline
+  chk "$pk fora da atualização automática"            grep -q "\"$pk\";" "$APT_CONF_52"
 done
 avs "Sem reinício pendente"                           test ! -f /var/run/reboot-required
 

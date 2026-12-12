@@ -739,6 +739,153 @@ t "verify outro virtualizador: só informa (nem OK, nem AVISO, nem FALHA)" bash 
 t "verify: o item nunca incrementa FALHA"                           bash -c 'sed -n "/^virt_confere()/,/^}/p" baseline-verify.sh | grep -qE "FAIL|chk " && exit 1; exit 0'
 t "verify: seção Virtualizador chama virt_confere com a detecção"   bash -c 'grep -q "^sec \"Virtualizador\"" baseline-verify.sh && grep -q "^virt_confere \"\$(virt_detectar)\"" baseline-verify.sh'
 
+sec "Atualização automática: drop-in 10-baseline.conf de baixa prioridade (systemctl falso)"
+TT="$TMP/tt"; mkdir -p "$TT"
+# systemctl falso: como o systemd, aplica os drop-ins em ordem de nome (o ÚLTIMO vence; "OnCalendar=" vazio zera a lista) e só no daemon-reload
+cat > "$TT/systemctl" <<'EOT'
+#!/usr/bin/env bash
+export LC_ALL=C
+printf '%s\n' "$*" >> "$STUB_TSC"
+calcula() {
+  local f l v; local -a cal=("*-*-* 06:00:00")
+  for f in "$STUB_TDIR"/*.conf; do
+    [[ -f "$f" ]] || continue
+    while IFS= read -r l; do
+      [[ "$l" =~ ^[[:space:]]*OnCalendar[[:space:]]*=(.*)$ ]] || continue
+      v=${BASH_REMATCH[1]}
+      if [[ -z "$v" ]]; then cal=(); continue; fi
+      [[ "$v" =~ ^\*-\*-\*\ ([0-9]{1,2}):([0-9]{2})$ ]] && v=$(printf '*-*-* %02d:%s:00' "$((10#${BASH_REMATCH[1]}))" "${BASH_REMATCH[2]}")
+      cal+=("$v")
+    done < "$f"
+  done
+  (( ${#cal[@]} )) && printf '%s\n' "${cal[@]}"
+}
+case $1 in
+  daemon-reload) calcula > "$STUB_TCAR";;
+  restart) echo "stub: systemctl $*";;
+  show) [[ "${STUB_SHOW_FALHA:-0}" == 1 ]] && exit 1
+        while IFS= read -r c; do [[ -n "$c" ]] && echo "TimersCalendar={ OnCalendar=$c ; next_elapse=Sun 2026-01-04 03:30:00 -03 }"; done < "$STUB_TCAR";;
+esac
+exit 0
+EOT
+chmod +x "$TT/systemctl"
+FMT_ANTIGO='[Timer]\nOnCalendar=\nOnCalendar=*-*-* %s\nRandomizedDelaySec=0\n'      # o que as versões ≤ 2.2.2 gravavam em override.conf
+novo_timer() { # novo_timer NOME -> pasta nova ($TD/d = o diretório de drop-ins, $TD/bk = a pasta de cópias)
+  TD="$TMP/timer/$1"; rm -rf "$TD"; mkdir -p "$TD/d" "$TD/bk"
+  export STUB_TDIR="$TD/d" STUB_TCAR="$TD/carregado" STUB_TSC="$TD/sc"
+}
+carrega() { PATH="$TT:$PATH" systemctl daemon-reload; : > "$STUB_TSC"; }     # o estado "de antes" que o systemd já tinha carregado
+tb() { # tb HORA AGORA -> timer_aplicar do baseline.sh; saída em $TD/out (última linha: FRASE|…), código em TB_RC
+  env PATH="$TT:$PATH" bash -c 'source "$1"; TIMER_DIR=$2; TIMER_ARQ=$2/10-baseline.conf; TIMER_ANTIGO=$2/override.conf; TIMER_DIRS=$2; BK=$3; ATUALIZA_SEGURAR=""
+    AGORA=$5; agora_hhmm() { echo "$AGORA"; }; timer_aplicar "$4"; rc=$?; echo "FRASE|$TIMER_FRASE"; exit $rc' _ "$RAIZ/baseline.sh" "$TD/d" "$TD/bk" "$1" "$2" > "$TD/out" 2>&1
+  TB_RC=$?
+}
+tv() { # tv HORA -> timer_confere do baseline-verify.sh; saída em $TD/vout (última linha: RES pass fail aviso)
+  env PATH="$TT:$PATH" bash -c 'source "$1"; TIMER_DIR=$2; TIMER_ARQ=$2/10-baseline.conf; TIMER_ANTIGO=$2/override.conf; TIMER_DIRS=$2
+    PASS=0; FAIL=0; AVISO=0; timer_confere "$3"; echo "RES $PASS $FAIL $AVISO"' _ "$RAIZ/baseline-verify.sh" "$TD/d" "$1" > "$TD/vout" 2>&1
+}
+tsai()  { grep -qF -- "$1" "$TD/out"; }
+tnsai() { ! grep -qF -- "$1" "$TD/out"; }
+soma_outros() { ( cd "$TD/d" && find . ! -name . ! -name 10-baseline.conf | LC_ALL=C sort | while IFS= read -r f; do sha256sum "$f"; stat -c '%n %s %a %Y' "$f"; done ); }   # conteúdo, lista, modo e data
+
+novo_timer limpo; carrega; tb 03:30 01:00
+t "grava 10-baseline.conf (comentário + as quatro linhas) e NÃO cria override.conf" bash -c '
+  [[ ! -e "$1/override.conf" && $(ls "$1") == 10-baseline.conf && $(stat -c %a "$1/10-baseline.conf") == 644 ]] &&
+  [[ "$(cat "$1/10-baseline.conf")" == "# Gerado por baseline v$2 — outro drop-in deste diretório com nome posterior prevalece, de propósito"$'"'"'\n[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:30\nRandomizedDelaySec=0'"'"' ]]' _ "$TD/d" "$(sed -n 's/^VERSAO="\(.*\)"$/\1/p' baseline.sh)"
+t "sem outro drop-in: [OK] \"Atualização automática às 03:30\", sem AVISO, retorno 0" bash -c 'grep -qF "[OK]" "$1" && grep -qF "Atualização automática às 03:30" "$1" && ! grep -qF "[AVISO]" "$1" && grep -qxF "FRASE|Atualização automática às 03:30" "$1" && [[ $2 == 0 ]]' _ "$TD/out" "$TB_RC"
+t "recarrega o systemd e reagenda os dois timers (apt-daily.timer continua sem drop-in)" bash -c 'grep -qx "daemon-reload" "$1" && grep -qx "restart apt-daily.timer apt-daily-upgrade.timer" "$1" && grep -qx "enable apt-daily.timer apt-daily-upgrade.timer" "$1" && ! grep -q "apt-daily.timer.d" "$2"' _ "$STUB_TSC" "$RAIZ/baseline.sh"
+cp "$TD/d/10-baseline.conf" "$TD/primeira"; tb 03:30 10:00
+t "rodar de novo com o mesmo horário: arquivo idêntico, nada a avisar" bash -c 'cmp -s "$1/d/10-baseline.conf" "$1/primeira" && ! grep -qF "[AVISO]" "$1/out"' _ "$TD"
+
+for H in 06:00 23:45; do
+  novo_timer "migra-$H"; printf "$FMT_ANTIGO" "$H" > "$TD/d/override.conf"; cp "$TD/d/override.conf" "$TD/orig"; carrega; tb 03:30 01:00
+  t "migração: override.conf no formato do baseline ($H) é MOVIDO para a pasta de cópias, byte a byte, e o baseline diz" bash -c '
+    [[ ! -e "$1/d/override.conf" ]] && cmp -s "$1/bk/d/override.conf" "$1/orig" && grep -qF "[OK]" "$1/out" && grep -qF "override.conf das versões anteriores do baseline movido para $1/bk/d" "$1/out"' _ "$TD"
+  t "migração ($H): depois de mover, vale o horário do baseline" bash -c 'grep -qxF "FRASE|Atualização automática às 03:30" "$1/out" && ! grep -qF "fica como reserva" "$1/out" && [[ $2 == 0 ]]' _ "$TD" "$TB_RC"
+done
+nao_migra() { # nao_migra NOME CONTEÚDO(printf) -> override.conf que NÃO é do baseline, mais dois arquivos de outros produtos
+  novo_timer "$1"; printf "$2" > "$TD/d/override.conf"; printf '[Timer]\nOnCalendar=*-*-* 02:00\n' > "$TD/d/05-antes.conf"; printf '[Timer]\nPersistent=true\n' > "$TD/d/janela-madrugada.conf"
+  touch -d '2020-01-01 00:00:00' "$TD/d"/*.conf; soma_outros > "$TD/antes.sum"; carrega; tb 03:30 01:00; soma_outros > "$TD/depois.sum"
+}
+nao_migra linha-a-mais '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 06:00\nRandomizedDelaySec=0\nPersistent=true\n'
+t "override.conf com uma linha a mais NÃO é movido e gera o aviso" bash -c 'cmp -s "$1/antes.sum" "$1/depois.sum" && [[ ! -e "$1/bk/d" ]] && grep -qF "[AVISO]" "$1/out" && grep -qF "override.conf não é do baseline (conteúdo diferente do que as versões ≤ 2.2.2 gravavam): fica onde está e prevalece sobre o 10-baseline.conf" "$1/out"' _ "$TD"
+t "...e a frase diz a verdade: vale o horário do override.conf (06:00)" tsai "Atualização automática: vale o horário de override.conf (06:00); o do baseline (03:30) fica como reserva"
+nao_migra com-comentario '# ajustado pelo operador\n[Timer]\nOnCalendar=\nOnCalendar=*-*-* 06:00\nRandomizedDelaySec=0\n'
+t "override.conf com comentário NÃO é movido e gera o aviso" bash -c 'cmp -s "$1/antes.sum" "$1/depois.sum" && [[ ! -e "$1/bk/d" ]] && grep -qF "override.conf não é do baseline" "$1/out"' _ "$TD"
+nao_migra outro-delay '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 06:00\nRandomizedDelaySec=30m\n'
+t "override.conf com RandomizedDelaySec diferente NÃO é movido e gera o aviso" bash -c 'cmp -s "$1/antes.sum" "$1/depois.sum" && [[ ! -e "$1/bk/d" ]] && grep -qF "override.conf não é do baseline" "$1/out"' _ "$TD"
+nao_migra hora-invalida '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 25:00\nRandomizedDelaySec=0\n'
+t "override.conf com hora inválida (25:00) NÃO é movido" bash -c 'cmp -s "$1/antes.sum" "$1/depois.sum" && [[ ! -e "$1/bk/d" ]]' _ "$TD"
+nao_migra sem-quebra-final '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 06:00\nRandomizedDelaySec=0'
+t "override.conf sem a quebra de linha final NÃO é movido" bash -c 'cmp -s "$1/antes.sum" "$1/depois.sum" && [[ ! -e "$1/bk/d" ]]' _ "$TD"
+novo_timer outros; printf "$FMT_ANTIGO" 06:00 > "$TD/d/override.conf"; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:48\n' > "$TD/d/janela-madrugada.conf"; printf '[Timer]\nOnCalendar=*-*-* 02:00\n' > "$TD/d/05-antes.conf"
+touch -d '2020-01-01 00:00:00' "$TD/d"/*.conf; ( soma_outros | grep -v override.conf ) > "$TD/antes.sum"; carrega; tb 03:30 01:00; soma_outros > "$TD/depois.sum"
+t "migrando o override.conf, os OUTROS arquivos do diretório ficam byte a byte iguais (conteúdo, lista e datas)" cmp -s "$TD/antes.sum" "$TD/depois.sum"
+t "timer_antigo_do_baseline: só o formato exato, com HH:MM válido; nunca um link" no_baseline '
+  d=$1; printf "$2" 00:00 > "$d/a"; printf "$2" 23:59 > "$d/b"; printf "$2" 24:00 > "$d/c"; printf "$2" 6:00 > "$d/e"; { printf "$2" 06:00; echo; } > "$d/f"; ln -s "$d/a" "$d/l"; timer_gerar 03:30 > "$d/n"
+  timer_antigo_do_baseline "$d/a" && timer_antigo_do_baseline "$d/b" && ! timer_antigo_do_baseline "$d/c" && ! timer_antigo_do_baseline "$d/e" && ! timer_antigo_do_baseline "$d/f" &&
+  ! timer_antigo_do_baseline "$d/l" && ! timer_antigo_do_baseline "$d/n" && ! timer_antigo_do_baseline "$d/nao-existe"' "$(mktemp -d -p "$TMP")" "$FMT_ANTIGO"
+t "política: o baseline não grava mais override.conf; o único mv do diretório do timer é o da migração" bash -c '
+  ! grep -nE ">[^|]*(override\.conf|TIMER_ANTIGO)" baseline.sh && [[ $(grep -cE "(^|[ ;&])mv .*TIMER_" baseline.sh) == 1 ]] && grep -q "mv \"\$TIMER_ANTIGO\" \"\$dest/\"" baseline.sh && ! grep -nE "(^|[ ;&|])rm .*TIMER_" baseline.sh'
+
+novo_timer zz; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:48\nRandomizedDelaySec=0\n' > "$TD/d/zz-outro.conf"; cp "$TD/d/zz-outro.conf" "$TD/orig"; carrega; tb 03:30 01:00
+t "horário efetivo: zz-outro.conf posterior → AVISO com a frase exata e o nome dele" bash -c 'grep -F "[AVISO]" "$1" | grep -qF "Atualização automática: vale o horário de zz-outro.conf (03:48); o do baseline (03:30) fica como reserva" && ! grep -F "[OK]" "$1" | grep -q "Atualização automática"' _ "$TD/out"
+t "...código de saída inalterado (0), 10-baseline.conf gravado como reserva e zz-outro.conf intocado" bash -c '[[ $2 == 0 ]] && grep -qx "OnCalendar=\*-\*-\* 03:30" "$1/d/10-baseline.conf" && cmp -s "$1/d/zz-outro.conf" "$1/orig"' _ "$TD" "$TB_RC"
+t "...e a frase guardada para o resumo final é a mesma" tsai "FRASE|Atualização automática: vale o horário de zz-outro.conf (03:48); o do baseline (03:30) fica como reserva"
+novo_timer antes; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 02:00\n' > "$TD/d/05-antes.conf"; carrega; tb 03:30 01:00
+t "drop-in de nome ANTERIOR não prevalece: vale o do baseline" tsai "FRASE|Atualização automática às 03:30"
+novo_timer sem-calendar; printf '[Timer]\nPersistent=false\n' > "$TD/d/zz-outro.conf"; carrega; tb 03:30 01:00
+t "drop-in posterior SEM OnCalendar= não muda o horário: vale o do baseline" tsai "FRASE|Atualização automática às 03:30"
+novo_timer soma; printf '[Timer]\nOnCalendar=*-*-* 04:10\n' > "$TD/d/zz-outro.conf"; carrega; tb 03:30 01:00
+t "drop-in posterior que SOMA um horário (sem zerar): os dois aparecem" tsai "vale o horário de zz-outro.conf (03:30, 04:10); o do baseline (03:30) fica como reserva"
+novo_timer dois; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:48\n' > "$TD/d/janela-madrugada.conf"; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 05:15\n' > "$TD/d/zz-outro.conf"; carrega; tb 03:30 01:00
+t "dois drop-ins posteriores: cita o ÚLTIMO em ordem de nome, que é quem vence" tsai "vale o horário de zz-outro.conf (05:15)"
+novo_timer ilegivel; carrega; STUB_SHOW_FALHA=1 tb 03:30 01:00
+t "systemctl show indisponível: AVISO \"não consegui ler o horário efetivo\", retorno 0" bash -c 'grep -F "[AVISO]" "$1" | grep -qF "10-baseline.conf gravado com 03:30, mas não consegui ler o horário efetivo" && [[ $2 == 0 ]]' _ "$TD/out" "$TB_RC"
+t "timer_efetivo lê a saída real do systemctl show (uma linha por OnCalendar)" bash -c '
+  mkdir -p "$2"; printf "#!/usr/bin/env bash\ncat \"\$STUB_FIXO\"\n" > "$2/systemctl"; chmod +x "$2/systemctl"; export STUB_FIXO="$2/fixo"; PATH="$2:$PATH"; source "$1"
+  echo "TimersCalendar={ OnCalendar=*-*-* 06:45:00 ; next_elapse=Sat 2026-12-12 06:45:00 -03 }" > "$STUB_FIXO"; [[ $(timer_efetivo) == 06:45 ]] || exit 1
+  echo "TimersCalendar={ OnCalendar=Mon *-*-* 03:30:00 ; next_elapse=n/a }" > "$STUB_FIXO"; [[ $(timer_efetivo) == "Mon *-*-* 03:30:00" ]] || exit 1
+  : > "$STUB_FIXO"; [[ -z $(timer_efetivo) ]]' _ "$RAIZ/baseline.sh" "$TMP/tfixo"
+
+AVISO_PERDIDA="já passou hoje: ao reagendar o timer, o systemd pode disparar a atualização automática agora"
+novo_timer perdida; carrega; tb 03:30 10:00
+t "execução perdida: horário novo (03:30) já passou às 10:00 → avisa ANTES de reagendar" bash -c '
+  a=$(grep -nF "$2" "$1" | head -1 | cut -d: -f1); b=$(grep -n "^stub: systemctl restart" "$1" | head -1 | cut -d: -f1); [[ -n $a && -n $b && $a -lt $b ]] && grep -F "$2" "$1" | grep -qF "(03:30)"' _ "$TD/out" "$AVISO_PERDIDA"
+novo_timer nao-perdida; carrega; tb 03:30 02:10
+t "horário novo (03:30) ainda NÃO passou às 02:10 → sem o aviso" tnsai "$AVISO_PERDIDA"
+novo_timer incidente; printf "$FMT_ANTIGO" 03:48 > "$TD/d/override.conf"; carrega; tb 06:45 10:00
+t "o caso visto no servidor: 03:48 → 06:45 reagendado às 10:00 → avisa" tsai "O horário que passa a valer (06:45) $AVISO_PERDIDA"
+novo_timer inalterado; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:48\n' > "$TD/d/zz-outro.conf"; carrega; tb 03:30 10:00
+t "horário efetivo que NÃO mudou (outro drop-in já valia) → sem o aviso, mesmo já passado" tnsai "$AVISO_PERDIDA"
+t "timer_ja_passou: relógio injetado, minuto exato, lista e expressão que não é HH:MM" no_baseline '
+  timer_ja_passou 03:30 03:30 && timer_ja_passou 03:30 03:31 && ! timer_ja_passou 03:30 03:29 && timer_ja_passou 09:05 10:00 && ! timer_ja_passou 23:00 04:00 &&
+  timer_ja_passou "03:30, 23:00" 04:00 && ! timer_ja_passou "Mon *-*-* 03:30:00" 04:00 && ! timer_ja_passou "" 04:00
+  agora_hhmm() { echo 08:00; }; timer_ja_passou 07:59 && ! timer_ja_passou 08:01'
+
+novo_timer v-novo; ( source ./baseline.sh; timer_gerar 03:30 ) > "$TD/d/10-baseline.conf"; carrega; tv 03:30
+t "verify: arquivo novo → OK (arquivo e horário efetivo): 2 OK, 0 FALHA, 0 AVISO" bash -c 'grep -qx "RES 2 0 0" "$1" && grep -qF "Atualização automática às 03:30 (10-baseline.conf)" "$1" && grep -qF "Horário efetivo da atualização automática: 03:30 (o do baseline)" "$1"' _ "$TD/vout"
+novo_timer v-antigo; printf "$FMT_ANTIGO" 03:30 > "$TD/d/override.conf"; carrega; tv 03:30
+t "verify: só o arquivo antigo, no formato do baseline → AVISO \"rode o baseline para migrar\", nunca FALHA" bash -c 'grep -qx "RES 1 0 1" "$1" && grep -F "[AVISO]" "$1" | grep -qF "rode o baseline para migrar"' _ "$TD/vout"
+novo_timer v-outro; ( source ./baseline.sh; timer_gerar 03:30 ) > "$TD/d/10-baseline.conf"; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:48\n' > "$TD/d/janela-madrugada.conf"; carrega; tv 03:30
+t "verify: outro drop-in prevalece → AVISO com o nome do arquivo, nunca FALHA" bash -c 'grep -qx "RES 1 0 1" "$1" && grep -F "[AVISO]" "$1" | grep -qF "Horário efetivo da atualização automática: vale o de janela-madrugada.conf (03:48); o do baseline (03:30) fica como reserva"' _ "$TD/vout"
+novo_timer v-nenhum; carrega; tv 03:30
+t "verify: nenhum dos dois arquivos → FALHA (como antes)" bash -c 'grep -q "^RES 0 1 " "$1" && grep -F "[FALHA]" "$1" | grep -qF "Atualização automática às 03:30"' _ "$TD/vout"
+novo_timer v-hora; ( source ./baseline.sh; timer_gerar 04:30 ) > "$TD/d/10-baseline.conf"; carrega; tv 03:30
+t "verify: arquivo novo com horário diferente do baseline.env → FALHA" grep -q '^RES 0 1 ' "$TD/vout"
+novo_timer v-alheio; printf '# de outro\n[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:30\n' > "$TD/d/override.conf"; carrega; tv 03:30
+t "verify: override.conf que NÃO é do baseline não conta como arquivo do baseline → FALHA" grep -q '^RES 1 1 0$' "$TD/vout"
+t "verify: o bloco da atualização automática é CÓPIA EXATA do baseline.sh" bash -c '
+  f="timer_antigo_do_baseline timer_efetivo timer_quem_prevalece timer_estado"
+  a=$(source ./baseline.sh; declare -f $f; echo "$APT_CONF_52|$TIMER_UNIT|$TIMER_DIR|$TIMER_ARQ|$TIMER_ANTIGO|$TIMER_DIRS")
+  b=$(source ./baseline-verify.sh; declare -f $f; echo "$APT_CONF_52|$TIMER_UNIT|$TIMER_DIR|$TIMER_ARQ|$TIMER_ANTIGO|$TIMER_DIRS")
+  [[ -n $a && "$a" == "$b" ]]'
+t "verify: a seção Sistema confere pelo timer_confere (não mais o grep no override.conf)" bash -c 'grep -q "^timer_confere \"\$HORA\"" baseline-verify.sh && ! grep -n "^chk.*override.conf" baseline-verify.sh'
+t "fluxo: a etapa 1 chama timer_aplicar; o resumo (antes de Aplicar?) e o fim dizem o horário que vale" bash -c '
+  grep -q "^timer_aplicar \"\$HORA\"" baseline.sh && sed -n "/RESUMO — nada foi alterado/,/read -rp \"Aplicar/p" baseline.sh | grep -q "timer_quem_prevalece" &&
+  sed -n "/^echo \" Concluído/,\$p" baseline.sh | grep -q "echo \" \$TIMER_FRASE\""'
+t "a volta automática não inclui a etapa 1: gerar_volta não cita o timer nem o apt" bash -c '! sed -n "/^gerar_volta()/,/^}/p" baseline.sh | grep -nE "TIMER_|apt-daily|APT_CONF|52baseline|override\.conf"'
+
 sec "volta.sh: restaura SÓ o que o baseline grava (tests/volta.sh)"
 N=$((N+1))
 if bash tests/volta.sh; then echo "  ok    volta.sh restaura só os arquivos/regras do baseline"; else echo "  FALHA volta.sh"; FALHAS=$((FALHAS+1)); fi
