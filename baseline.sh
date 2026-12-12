@@ -20,7 +20,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSAO="2.2.2"
+VERSAO="2.3.0"
 ENV_FILE=/root/baseline.env
 ENV_ANTIGO=/root/g2-baseline.env          # v1 (g2-baseline): lido como padrão, nunca alterado
 TS=$(date +%Y%m%d-%H%M%S)

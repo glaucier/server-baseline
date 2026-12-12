@@ -4,6 +4,26 @@ Formato: versão, data, o que mudou. Mudanças nas chaves do `/root/baseline.env
 "Contrato do baseline.env" no README) aparecem sempre na subseção **Contrato do baseline.env**: **renomear, remover ou
 mudar o formato de uma chave do contrato exige aviso aqui, na mesma versão.**
 
+## 2.3.0 — 2026-12-12
+
+### Corrigido
+- **O drop-in do baseline vencia o do produto instalado depois.** O baseline gravava `/etc/systemd/system/apt-daily-upgrade.timer.d/override.conf`; o systemd aplica os drop-ins em ordem de nome e o último vence, então o `override.conf` prevalecia sobre o horário de qualquer produto (ex.: `janela-madrugada.conf`) e o operador tinha de mover o arquivo à mão. Agora o baseline grava **`10-baseline.conf`**, de baixa prioridade (mesmo conteúdo, com uma linha de comentário): um drop-in de nome posterior prevalece, de propósito. `apt-daily.timer` não muda.
+  - **Migração:** `override.conf` **exatamente** no formato que as versões ≤ 2.2.2 gravavam (as quatro linhas, com qualquer HH:MM válido) é movido para a pasta de cópias da execução, e o baseline diz. Com qualquer outro conteúdo não é dele: fica onde está e o baseline avisa que ele prevalece. Nada é apagado; nenhum outro arquivo do diretório é tocado.
+  - **Horário efetivo:** depois de gravar e recarregar, o baseline lê `systemctl show apt-daily-upgrade.timer -p TimersCalendar` e diz o que vale — `Atualização automática às HH:MM` ou, como AVISO informativo (não é erro), `Atualização automática: vale o horário de <arquivo> (<efetivo>); o do baseline (HH:MM) fica como reserva`. O resumo antes de "Aplicar?" já antecipa o drop-in que prevalece, e o fim repete a frase.
+- **Reexecutar o baseline desfazia o ajuste do operador nos pacotes segurados.** A sugestão de `ATUALIZA_SEGURAR` vinha só do `/root/baseline.env`. Agora **o disco vence**: quando o `Package-Blacklist` do `52baseline` difere do valor salvo, a sugestão é o que está hoje no disco, e o baseline diz que diferem. `52baseline` ausente ou ilegível: o valor salvo, como antes.
+- **Execução disparada ao reagendar, sem aviso.** Quando o horário que passa a valer mudou e já passou no dia, o baseline avisa **antes** de reiniciar o timer: "o systemd pode disparar a atualização automática agora" (`Persistent=true`).
+- A pergunta dos pacotes segurados não tinha como **esvaziar** uma lista sugerida (Enter aceita a sugestão): `nenhum` (ou `-`) agora esvazia.
+
+### Mudou
+- **`ATUALIZA_SEGURAR` não recomenda mais `unbound` em servidor DNS.** Segurado, o resolvedor ficava fora das correções automáticas de segurança. Texto novo: pacote segurado não recebe correção de segurança sozinho; em servidor com um produto que cuida do reinício dos próprios serviços (ex.: DNS Admin ≥ 0.34), deixe vazio. Exemplo genérico; padrão de 1.ª execução vazio (já era). Com `unbound` na resposta, AVISO no resumo, no fim e no `baseline-verify` ("o resolvedor não recebe correção de segurança sozinho") — **nunca bloqueia**: a decisão é do operador.
+- **Horário sugerido:** de madrugada, fora do pico; servidores redundantes com pelo menos 1 h de diferença. Exemplo "03:30 no primeiro, 04:30 no segundo"; padrão de 1.ª execução **03:30** (era 07:00). A reexecução continua sugerindo o valor salvo.
+- `baseline-verify`: "Atualização automática às HH:MM" confere o `10-baseline.conf` (o `override.conf` antigo, no formato do baseline, vira AVISO "rode o baseline para migrar"; nenhum dos dois continua FALHA); item novo **horário efetivo** — OK se é o do baseline, AVISO (nunca FALHA) com o nome do arquivo quando outro prevalece.
+- `volta.sh` não muda: a etapa 1 (sistema, atualização automática) nunca entrou na volta automática, que restaura só SSH, UFW e SNMP.
+- Testes com `systemctl` falso (drop-ins aplicados em ordem de nome, relógio injetado): gravação, migração, horário efetivo, execução perdida, disco × `baseline.env`, `baseline-verify`. README, `respostas.exemplo.env`, `docs/release-v2.3.0.md`.
+
+### Contrato do baseline.env
+- Nenhuma chave alterada, renomeada ou removida. `HORA` e `ATUALIZA_SEGURAR` são estado interno (não fazem parte do contrato): o formato delas não mudou, só a sugestão e o padrão de 1.ª execução de `HORA`.
+
 ## 2.2.2 — 2026-11-17
 
 ### Novo

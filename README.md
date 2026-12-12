@@ -11,7 +11,7 @@ portas no UFW; o baseline só mexe nas regras marcadas `# baseline:`.
 
 | Etapa | O que aplica |
 |---|---|
-| 1. Sistema | **disco**: se o LV da raiz (LVM) é menor que o disco e sobra > 1 GB no grupo, oferece `lvextend -r -l +100%FREE`; **relógio**: confere `NTPSynchronized` e o serviço de hora (timesyncd ou chrony, **sem trocar um pelo outro**), esperando até 60 s; fuso horário, nome do servidor, `apt full-upgrade` (opcional), atualização automática diária **só de segurança, sem reboot automático**, no horário escolhido, com lista de pacotes que ela não toca (ex.: `unbound`); **atalhos de terminal** (alias) para todos os usuários (opcional); **Ubuntu Pro** (Livepatch/ESM, opcional); **agente do virtualizador** detectado sozinho (`systemd-detect-virt`): `qemu-guest-agent` no Proxmox/KVM, `open-vm-tools` no VMware, `linux-cloud-tools-virtual` no Hyper-V; máquina física: nada |
+| 1. Sistema | **disco**: se o LV da raiz (LVM) é menor que o disco e sobra > 1 GB no grupo, oferece `lvextend -r -l +100%FREE`; **relógio**: confere `NTPSynchronized` e o serviço de hora (timesyncd ou chrony, **sem trocar um pelo outro**), esperando até 60 s; fuso horário, nome do servidor, `apt full-upgrade` (opcional), atualização automática diária **só de segurança, sem reboot automático**, no horário escolhido (drop-in `10-baseline.conf`, de **baixa prioridade**: o horário de um produto instalado depois prevalece; o baseline diz qual horário de fato vale), com lista opcional de pacotes que ela não toca (vazia por padrão: pacote segurado não recebe correção de segurança sozinho); **atalhos de terminal** (alias) para todos os usuários (opcional); **Ubuntu Pro** (Livepatch/ESM, opcional); **agente do virtualizador** detectado sozinho (`systemd-detect-virt`): `qemu-guest-agent` no Proxmox/KVM, `open-vm-tools` no VMware, `linux-cloud-tools-virtual` no Hyper-V; máquina física: nada |
 | 2. IPv6 | sugere o /64 sozinho (prefixo anunciado pelo roteador, ou o AAAA de um vizinho da mesma rede IPv4 — ex.: o servidor DNS configurado), confere com o bloco do provedor, sugere `<prefixo>::<último octeto>` e **testa antes do resumo**: duplicidade (DAD) e resposta do gateway. Grava `/etc/netplan/60-ipv6.yaml` e já ativa, sem reboot |
 | 3. SSH + UFW | porta própria, só chave, sem root; **AllowUsers** (padrão: só o administrador), **AllowTcpForwarding no**, **AllowAgentForwarding no**, `LoginGraceTime 30`, `ClientAliveInterval 300`, `ClientAliveCountMax 2` (cada um é perguntado); UFW nega a entrada e libera o SSH só para as redes de gestão. **Volta automática**: se o novo acesso não for confirmado em 5 minutos, o baseline desfaz **só o que gravou** (SSH e UFW voltam ao que eram; arquivos e regras de outros produtos não são tocados) |
 | 4. SNMPv3 | somente leitura, `authPriv` (SHA-256/AES), sem community; porta 161 só para o monitoramento |
@@ -32,9 +32,9 @@ No servidor, baixe uma **versão marcada** (nunca a `main`), confira o SHA256 pu
 
 ```bash
 cd /tmp
-curl -fsSLO https://raw.githubusercontent.com/glaucier/server-baseline/v2.2.2/baseline.sh
-curl -fsSLO https://raw.githubusercontent.com/glaucier/server-baseline/v2.2.2/baseline-verify.sh
-curl -fsSLO https://raw.githubusercontent.com/glaucier/server-baseline/v2.2.2/SHA256SUMS
+curl -fsSLO https://raw.githubusercontent.com/glaucier/server-baseline/v2.3.0/baseline.sh
+curl -fsSLO https://raw.githubusercontent.com/glaucier/server-baseline/v2.3.0/baseline-verify.sh
+curl -fsSLO https://raw.githubusercontent.com/glaucier/server-baseline/v2.3.0/SHA256SUMS
 sha256sum -c SHA256SUMS                       # os dois têm de dar "OK"; compare também com a página da versão (Releases)
 sudo bash baseline.sh
 ```
@@ -119,6 +119,36 @@ Tudo aparece no **RESUMO** antes de "Aplicar?" e é conferido pelo `baseline-ver
 | Atalhos de terminal (alias) para TODOS os usuários, inclusive root | `ATALHOS` | `r=reset` | `nome=comando`, vários separados por espaço (o comando pode ter espaços: `r=reset ll=ls -la`); nome `[a-z][a-z0-9_-]*`; proibidos no comando `; \| & \` $ ( ) < >`, barra invertida e aspas; `nenhum` remove tudo. Grava **um bloco** entre `# baseline: atalhos (início)` e `# baseline: atalhos (fim)` em `/etc/bash.bashrc`, **reescrito por inteiro** a cada execução (rodar 2× não duplica). Nunca edita `~/.bashrc` de usuário. Só vale em shells interativos do bash. `baseline-verify`: o bloco bate com o `.env` e `bash -ic 'alias r'` responde como root e como o administrador |
 | Anexar ao Ubuntu Pro (Livepatch, ESM)? | `PRO_ANEXAR` | `nao` | token de https://ubuntu.com/pro digitado **sem eco**, passado ao `pro attach --attach-config` por **arquivo temporário 0600** (pasta 0700, apagado no fim e no `trap`); **nunca** em argumento, log, resumo nem `baseline.env` (o resumo só diz "anexar: sim"). Já anexado: pula. `baseline-verify`: informa o estado (`pro status --format json`) e dá AVISO só se o `.env` pediu e não está anexado |
 
+## Atualização automática: horário e pacotes segurados
+
+| Pergunta | Chave no `.env` | Padrão | Atenção |
+|---|---|---|---|
+| Horário da atualização automática diária | `HORA` | `03:30` na 1.ª execução; depois, o valor salvo | de madrugada, fora do pico; servidores redundantes com **pelo menos 1 h de diferença** (ex.: 03:30 no primeiro, 04:30 no segundo) |
+| Pacotes que a atualização automática não toca | `ATUALIZA_SEGURAR` | vazio | **pacote segurado não recebe correção de segurança sozinho**: use só para o que você atualiza à mão com disciplina. Em servidor com um produto que cuida do reinício dos próprios serviços (ex.: DNS Admin ≥ 0.34), deixe vazio. `nenhum` esvazia a lista. Com `unbound` na lista o baseline e o `baseline-verify` **avisam** ("o resolvedor não recebe correção de segurança sozinho"), sem bloquear: a decisão é sua |
+
+**Horário: o baseline cede a vez.** O horário vai para `/etc/systemd/system/apt-daily-upgrade.timer.d/10-baseline.conf`. O systemd lê os drop-ins desse
+diretório em ordem de nome e o **último vence**: qualquer produto instalado depois que traga o próprio horário num arquivo de **nome posterior**
+(ex.: `janela-madrugada.conf`) prevalece, sem ninguém mover arquivo. O baseline nunca toca em drop-in de outro produto, e o `apt-daily.timer` não muda.
+Depois de gravar e recarregar, ele lê o horário **efetivo** (`systemctl show apt-daily-upgrade.timer -p TimersCalendar`) e diz a verdade, na etapa 1 e no fim:
+
+| Situação | O que o baseline diz |
+|---|---|
+| vale o horário do baseline | `[OK] Atualização automática às 03:30` |
+| outro drop-in (nome posterior, com `OnCalendar=`) prevalece | `[AVISO] Atualização automática: vale o horário de janela-madrugada.conf (03:48); o do baseline (03:30) fica como reserva` — informativo, não é erro |
+| o horário que passa a valer **mudou** e já passou hoje | avisa **antes** de reagendar: "o systemd pode disparar a atualização automática agora" (o timer é `Persistent=true`) |
+
+As versões ≤ 2.2.2 gravavam `override.conf`, que vencia o drop-in de qualquer produto. Ao rodar a 2.3.0: se existe `override.conf` **exatamente** no formato
+que o baseline gravava (as quatro linhas, com qualquer HH:MM válido), ele é **movido** para a pasta de cópias da execução, e o baseline diz. Com qualquer
+outro conteúdo o arquivo não é dele: fica onde está, e o baseline avisa que ele prevalece. Nada é apagado.
+
+**Pacotes segurados: o disco vence o arquivo de respostas.** Na reexecução, a sugestão é o que está **hoje** no `Package-Blacklist` do
+`/etc/apt/apt.conf.d/52baseline`, não o valor do `/root/baseline.env`, quando os dois diferem (você pode ter tirado um pacote à mão), e o baseline diz que
+diferem. `52baseline` ausente ou ilegível: vale o valor salvo.
+
+`baseline-verify`: "Atualização automática às HH:MM" confere o `10-baseline.conf` (o `override.conf` antigo, no formato do baseline, é **AVISO**
+"rode o baseline para migrar"; nenhum dos dois é FALHA); o item **horário efetivo** é OK quando vale o do baseline e **AVISO, nunca FALHA**, com o nome do
+arquivo, quando outro prevalece.
+
 ## Agente do virtualizador (detectado sozinho)
 
 Sem pergunta: o baseline roda `systemd-detect-virt`, mostra no resumo o que detectou e, na etapa 1, instala **só se faltar** (`dpkg-query`) e liga o serviço. Sem o agente o hipervisor não consegue congelar o disco no snapshot, pedir desligamento limpo nem mostrar o IP da VM (no Proxmox: "agent configured but not running").
@@ -138,7 +168,7 @@ Falha ao instalar ou ao subir o serviço é **AVISO**, nunca aborta o baseline. 
 O `baseline-verify` só é instalado em `/usr/local/sbin` no **fim** (etapa 4/4). Se a execução para antes (conflito de SSH, autoteste…), o
 `sudo baseline-verify` instalado ainda é o da **versão anterior**. Por isso toda mensagem "Abortado" termina com
 `Para conferir com a versão nova: sudo bash <pasta do script>/baseline-verify.sh`. O verify também imprime a **sua própria versão**
-no cabeçalho (`baseline-verify v2.2.2`) separada da versão que aplicou o padrão (`padrão aplicado pela v…`).
+no cabeçalho (`baseline-verify v2.3.0`) separada da versão que aplicou o padrão (`padrão aplicado pela v…`).
 
 ## SNMP: snmpd.conf de outro produto e teste real
 
@@ -170,6 +200,14 @@ faltar, é. Senhas do SNMP nunca vão para arquivo. Veja `respostas.exemplo.env`
 Pode. As respostas anteriores viram padrão (Enter mantém), as regras `# baseline:` do UFW são trocadas e as
 demais ficam, o usuário SNMP só troca de senha se você pedir, e "atualizar agora" passa a ter padrão **não**
 (num servidor em produção a atualização pode reiniciar serviços).
+
+Na atualização automática, a reexecução **não desfaz o que um produto ou o operador ajustou depois**:
+
+- o horário é regravado só no `10-baseline.conf`; um drop-in de nome posterior continua prevalecendo, e o baseline diz qual horário vale;
+- um `override.conf` deixado por uma versão ≤ 2.2.2 (formato exato do baseline) vai para a pasta de cópias; se você já o moveu à mão, não há nada a migrar;
+  um `override.conf` com outro conteúdo fica onde está, com aviso;
+- os pacotes segurados sugeridos são os que estão **hoje** no `52baseline` (se você tirou o `unbound` à mão, ele não volta ao aceitar a sugestão);
+- se o horário que passa a valer mudou e já passou hoje, o baseline avisa que o systemd pode disparar a atualização na hora.
 
 ## Versão 1 (g2-baseline)
 
@@ -212,7 +250,7 @@ não perguntar de novo). Formato: uma `CHAVE="valor"` por linha, **sem senha nem
 
 | Chave | Conteúdo | Exemplo | Desde |
 |---|---|---|---|
-| `BASELINE_VERSAO` | versão do baseline que gravou o arquivo | `2.2.2` | 2.0.0 |
+| `BASELINE_VERSAO` | versão do baseline que gravou o arquivo | `2.3.0` | 2.0.0 |
 | `ADMIN_USER` | usuário administrador (único com sudo/SSH garantido) | `admin` | 2.0.0 |
 | `SSH_PORT` | porta do SSH | `44320` | 2.0.0 |
 | `GESTAO_SSH` | IPs/redes autorizados a acessar o SSH (origens de gestão) | `192.0.2.10 198.51.100.0/24` | 2.0.0 |
