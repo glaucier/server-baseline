@@ -6,7 +6,7 @@
 # Lê /root/baseline.env (respostas da última execução, sem senha) — sem executá-lo.
 # =============================================================================
 set -uo pipefail
-VERIFY_VERSAO="2.2.2"      # a versão DESTE verify (BASELINE_VERSAO, no .env, é a de quem aplicou o padrão)
+VERIFY_VERSAO="2.3.0"      # a versão DESTE verify (BASELINE_VERSAO, no .env, é a de quem aplicou o padrão)
 PASS=0; FAIL=0; AVISO=0
 
 ENV_FILE=/root/baseline.env
@@ -376,6 +376,108 @@ virt_confere() { # $1 = saída de systemd-detect-virt
   return 0
 }
 
+# ---- Atualização automática (timer e pacotes segurados): CÓPIA EXATA de baseline.sh (tests/run.sh confere que é idêntica) ----
+# O baseline grava o drop-in 10-baseline.conf, de BAIXA prioridade: o systemd lê os drop-ins em ordem de nome e o ÚLTIMO vence,
+# então o horário de um produto instalado depois (nome posterior) prevalece sem ninguém mover arquivo. NUNCA toca em drop-in de outro produto.
+APT_CONF_52=/etc/apt/apt.conf.d/52baseline
+TIMER_UNIT=apt-daily-upgrade.timer
+TIMER_DIR=/etc/systemd/system/$TIMER_UNIT.d
+TIMER_ARQ=$TIMER_DIR/10-baseline.conf
+TIMER_ANTIGO=$TIMER_DIR/override.conf            # nome que as versões ≤ 2.2.2 gravavam (vencia o drop-in de qualquer produto)
+TIMER_DIRS="$TIMER_DIR /run/systemd/system/$TIMER_UNIT.d /usr/lib/systemd/system/$TIMER_UNIT.d"
+# 0 = o arquivo $1 é EXATAMENTE o que as versões ≤ 2.2.2 gravavam (as quatro linhas, com qualquer HH:MM válido). Qualquer outro conteúdo não é do baseline.
+timer_antigo_do_baseline() {
+  local h
+  [[ -f "$1" && ! -L "$1" ]] || return 1
+  h=$(sed -n '3s/^OnCalendar=\*-\*-\* \([0-9][0-9]:[0-9][0-9]\)$/\1/p' "$1" 2>/dev/null)
+  [[ "$h" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || return 1
+  printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* %s\nRandomizedDelaySec=0\n' "$h" | cmp -s - "$1"
+}
+# Horário(s) que o systemd de fato usa: "03:30" (ou "03:30, 04:10" se um drop-in soma sem zerar; expressão inteira se não for HH:MM diário). Vazio = não deu para ler.
+timer_efetivo() {
+  systemctl show "$TIMER_UNIT" -p TimersCalendar 2>/dev/null \
+    | sed -n 's/^TimersCalendar={ *OnCalendar=\(.*[^ ]\) *; *next_elapse=.*$/\1/p' \
+    | sed 's/^\*-\*-\* \([0-9][0-9]:[0-9][0-9]\):00$/\1/' | paste -sd, - | sed 's/,/, /g'
+}
+# Nome do drop-in que vence o do baseline: o ÚLTIMO, em ordem de nome (bytewise, como o systemd), com nome posterior a 10-baseline.conf e
+# com OnCalendar=. Vazio = nenhum. $1 = arquivo a ignorar, ou "" (o override.conf antigo do baseline, que vai ser migrado).
+timer_quem_prevalece() {
+  local d f nosso=${TIMER_ARQ##*/}
+  for d in $TIMER_DIRS; do
+    for f in "$d"/*.conf; do
+      [[ -f "$f" && "$f" != "$TIMER_ARQ" && "$f" != "$1" ]] || continue
+      grep -qE '^[[:space:]]*OnCalendar[[:space:]]*=' "$f" 2>/dev/null && printf '%s\n' "${f##*/}"
+    done
+  done | { cat; printf '%s\n' "$nosso"; } | LC_ALL=C sort -u | awk -v n="$nosso" 'f { u = $0 } $0 == n { f = 1 } END { if (u != "") print u }'
+}
+# Preenche TIMER_ESTADO: ok (o efetivo é o HH:MM $1, do baseline) | outro (TIMER_QUEM prevalece) | desconhecido; e TIMER_EF (o efetivo).
+TIMER_ESTADO=""; TIMER_EF=""; TIMER_QUEM=""
+timer_estado() {
+  TIMER_EF=$(timer_efetivo); TIMER_QUEM=""; TIMER_ESTADO=desconhecido
+  [[ -n "$TIMER_EF" ]] || return 0
+  if [[ "$TIMER_EF" == "$1" ]]; then TIMER_ESTADO=ok; return 0; fi
+  TIMER_QUEM=$(timer_quem_prevalece "")
+  [[ -n "$TIMER_QUEM" ]] && TIMER_ESTADO=outro
+  return 0
+}
+# Pacotes do Package-Blacklist que estão HOJE no arquivo $1 (o 52baseline), separados por espaço; vazio = nenhum. Retorno 1 = arquivo ausente ou ilegível.
+segurar_do_disco() {
+  local arq=$1 txt bloco
+  [[ -f "$arq" && -r "$arq" ]] || return 1
+  txt=$(sed 's://.*$::' "$arq" 2>/dev/null | tr '\n' ' ') || return 1
+  [[ "$txt" == *Package-Blacklist* ]] || return 0
+  bloco=$(sed -n 's/.*Unattended-Upgrade::Package-Blacklist[[:space:]]*{\([^}]*\)}.*/=\1/p' <<<"$txt")
+  [[ -n "$bloco" ]] || return 1
+  grep -o '"[^"]*"' <<<"$bloco" | tr -d '"' | paste -sd' ' -
+  return 0
+}
+# O resolvedor segurado fica sem correção automática de segurança: o baseline e o verify AVISAM (nunca bloqueiam; a decisão é do operador).
+SEGURAR_AVISO_UNBOUND="o pacote unbound está fora da atualização automática: o resolvedor não recebe correção de segurança sozinho"
+segurar_tem_unbound() { [[ " $1 " == *" unbound "* ]]; }
+
+# Atualização automática: o arquivo do baseline e o horário EFETIVO. Outro drop-in prevalecendo é AVISO (nunca FALHA).
+timer_confere() { # $1 = HH:MM do baseline.env
+  local h=$1 novo=${TIMER_ARQ##*/}
+  timer_estado "$h"
+  if grep -qx "OnCalendar=\*-\*-\* $h" "$TIMER_ARQ" 2>/dev/null; then
+    chk "Atualização automática às $h ($novo)" true
+  elif timer_antigo_do_baseline "$TIMER_ANTIGO" && grep -qx "OnCalendar=\*-\*-\* $h" "$TIMER_ANTIGO"; then
+    avs "Atualização automática às $h: ainda no ${TIMER_ANTIGO##*/} das versões ≤ 2.2.2, que prevalece sobre o drop-in de qualquer produto — rode o baseline para migrar para o $novo" false
+  elif [[ ! -e "$TIMER_ARQ" ]] && ! timer_antigo_do_baseline "$TIMER_ANTIGO" && [[ "$TIMER_ESTADO" == outro ]]; then
+    # nem o arquivo novo nem o antigo do baseline (ex.: o override.conf foi movido à mão), mas a atualização automática tem horário: o de outro drop-in
+    avs "Atualização automática às $h: o arquivo de reserva do baseline não existe; vale o horário de $TIMER_QUEM; rode o baseline para recriá-lo" false
+  else
+    chk "Atualização automática às $h ($TIMER_ARQ)" false
+  fi
+  case $TIMER_ESTADO in
+    ok)    chk "Horário efetivo da atualização automática: $h (o do baseline)" true;;
+    outro) avs "Horário efetivo da atualização automática: vale o de $TIMER_QUEM ($TIMER_EF); o do baseline ($h) fica como reserva" false;;
+    *) if [[ -n "$TIMER_EF" ]]; then avs "Horário efetivo da atualização automática: $TIMER_EF, não o do baseline ($h), e não identifiquei o arquivo que o define (veja: systemctl cat $TIMER_UNIT)" false
+       else avs "Horário efetivo da atualização automática: não consegui ler (systemctl show $TIMER_UNIT -p TimersCalendar)" false; fi;;
+  esac
+  return 0
+}
+
+# Pacotes segurados do baseline.env contra o 52baseline. Pacote que NÃO está mais no disco (o operador tirou à mão: ele voltou a receber
+# correção de segurança) é AVISO, nunca FALHA; 52baseline ausente ou ilegível continua FALHA.
+segurar_confere() { # $1 = ATUALIZA_SEGURAR do baseline.env
+  local pk disco legivel=0
+  disco=$(segurar_do_disco "$APT_CONF_52") && legivel=1
+  for pk in $1; do
+    if (( ! legivel )); then chk "$pk fora da atualização automática (${APT_CONF_52##*/} ausente ou ilegível)" false
+    elif [[ " $disco " == *" $pk "* ]]; then chk "$pk fora da atualização automática" true
+    else avs "$pk fora da atualização automática — o disco difere do baseline.env: $pk foi tirado do ${APT_CONF_52##*/}; a reexecução do baseline alinha" false; fi
+  done
+  return 0
+}
+# Pacotes segurados: unbound na lista (a do disco; sem o 52baseline legível, a do baseline.env) é AVISO, nunca FALHA.
+segurar_confere_unbound() { # $1 = ATUALIZA_SEGURAR do baseline.env
+  local hoje
+  hoje=$(segurar_do_disco "$APT_CONF_52") || hoje=$1
+  segurar_tem_unbound "$hoje" || return 0
+  avs "Pacotes fora da atualização automática: $SEGURAR_AVISO_UNBOUND" false
+}
+
 # --- Cabeçalho: a versão DESTE verify e a de quem aplicou o padrão ---
 verify_cabecalho() {
   echo "=============================================================="
@@ -493,12 +595,11 @@ sec "Sistema"
 chk "Fuso horário $(e TZ_)"                          igual "$(timedatectl show -p Timezone --value)" "$(e TZ_)"
 chk "Nome do servidor $(e HOSTNAME_)"                igual "$(hostname)" "$(e HOSTNAME_)"
 chk "unattended-upgrades instalado"                   dpkg -s unattended-upgrades
-chk "Atualização automática às $HORA"                 grep -q "OnCalendar=\*-\*-\* $HORA" /etc/systemd/system/apt-daily-upgrade.timer.d/override.conf
+timer_confere "$HORA"
 chk "Timer apt-daily-upgrade ativo"                   systemctl is-active --quiet apt-daily-upgrade.timer
-chk "Sem reboot automático"                           grep -q 'Automatic-Reboot "false"' /etc/apt/apt.conf.d/52baseline
-for pk in $(e ATUALIZA_SEGURAR); do
-  chk "$pk fora da atualização automática"            grep -q "\"$pk\";" /etc/apt/apt.conf.d/52baseline
-done
+chk "Sem reboot automático"                           grep -q 'Automatic-Reboot "false"' "$APT_CONF_52"
+segurar_confere "$(e ATUALIZA_SEGURAR)"
+segurar_confere_unbound "$(e ATUALIZA_SEGURAR)"
 avs "Sem reinício pendente"                           test ! -f /var/run/reboot-required
 
 sec "Disco, relógio, atalhos e Ubuntu Pro"

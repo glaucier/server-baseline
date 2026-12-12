@@ -22,7 +22,7 @@ no_verify()   { local c=$1; shift; CODIGO=$c bash -c 'set -uo pipefail; source "
 sec "Sintaxe e política"
 t "bash -n baseline.sh"        bash -n baseline.sh
 t "bash -n baseline-verify.sh" bash -n baseline-verify.sh
-t "versão 2.2.2 no baseline.sh"  grep -q '^VERSAO="2.2.2"' baseline.sh
+t "versão 2.3.0 no baseline.sh"  grep -q '^VERSAO="2.3.0"' baseline.sh
 t "nunca \`source\` de arquivo de respostas/env (só leitura chave=valor)" bash -c '! grep -nE "^[[:space:]]*(source|\.)[[:space:]]+(\"?\$(ARQ_RESP|ENV_FILE|ENV_ANTIGO)|/root/)" baseline.sh baseline-verify.sh'
 t "log nasce 600 (install) ANTES do exec/tee" bash -c '
   a=$(grep -n "install -m 600 -o root -g root /dev/null \"\$LOG\"" baseline.sh | head -1 | cut -d: -f1)
@@ -304,7 +304,7 @@ sec "Contrato do baseline.env (chaves que outros produtos leem)"
 CONTRATO="BASELINE_VERSAO ADMIN_USER SSH_PORT GESTAO_SSH SSH_USUARIOS SNMP SNMP_ORIGENS SNMP_USER SNMP_LOCATION SNMP_CONTACT"
 t "salvar_env grava todas as chaves do contrato"         no_baseline "ENV_FILE=\"$TMP/c.env\"; VERSAO=2.2.2; salvar_env; for k in $CONTRATO; do grep -q \"^\${k}=\" \"\$ENV_FILE\" || { echo \"falta \$k\"; exit 1; }; done"
 t "README documenta cada chave do contrato"              bash -c 'sed -n "/Contrato do baseline.env/,\$p" README.md > "$2"; for k in $1; do grep -q "\`$k\`" "$2" || { echo "README sem $k"; exit 1; }; done' _ "$CONTRATO" "$TMP/contrato.md"
-t "CHANGELOG.md existe e registra a 2.2.2"                bash -c 'grep -q "2.2.2" CHANGELOG.md && grep -qi "renomear\|renomeada\|renomeação" CHANGELOG.md'
+t "CHANGELOG.md existe e registra a 2.3.0"                bash -c 'grep -q "^## 2.3.0" CHANGELOG.md && grep -qi "renomear\|renomeada\|renomeação" CHANGELOG.md'
 t "nenhum rename silencioso: chaves do contrato continuam no código" bash -c 'for k in SSH_PORT GESTAO_SSH SSH_USUARIOS SNMP_ORIGENS SNMP_USER SNMP_LOCATION SNMP_CONTACT; do grep -q "\b$k\b" baseline.sh || exit 1; done'
 
 
@@ -472,7 +472,7 @@ fi
 sec "2) Abortado: a versão nova do verify; o verify imprime a PRÓPRIA versão"
 t "pare: aponta para o baseline-verify.sh ao lado do script"  bash -c 'out=$(source ./baseline.sh; LOG=/x; pare "teste" 2>&1); rc=$?; [[ $rc -ne 0 && "$out" == *"Abortado."* && "$out" == *"Para conferir com a versão nova: sudo bash '"$RAIZ"'/baseline-verify.sh"* ]]'
 mkdir -p "$TMP/sozinho"; cp baseline.sh "$TMP/sozinho/"
-t "pare: sem baseline-verify.sh ao lado, manda baixar o da mesma versão" bash -c 'out=$(source "$1"; LOG=/x; pare "teste" 2>&1); [[ "$out" == *"baixe o baseline-verify.sh da v2.2.2"* && "$out" == *"o '"'"'sudo baseline-verify'"'"' instalado pode ser o da versão anterior"* ]]' _ "$TMP/sozinho/baseline.sh"
+t "pare: sem baseline-verify.sh ao lado, manda baixar o da mesma versão" bash -c 'out=$(source "$1"; LOG=/x; pare "teste" 2>&1); [[ "$out" == *"baixe o baseline-verify.sh da v2.3.0"* && "$out" == *"o '"'"'sudo baseline-verify'"'"' instalado pode ser o da versão anterior"* ]]' _ "$TMP/sozinho/baseline.sh"
 t "toda mensagem 'Abortado' sai pelo pare (um único lugar)"      bash -c '[[ $(grep -c "Abortado" baseline.sh) == 1 ]] && grep -n "Abortado" baseline.sh | grep -q "echo \"Abortado. Log"'
 t "conflito de SSH e autoteste abortam via pare"                  bash -c 'grep -q "pare \"Nada foi alterado (conflito de SSH" baseline.sh && grep -q "pare \"Autoteste do SSH falhou" baseline.sh'
 t "verify imprime a SUA versão e a de quem aplicou o padrão"      bash -c 'source ./baseline-verify.sh; declare -A E=([BASELINE_VERSAO]=2.1.0); out=$(verify_cabecalho); [[ "$out" == *"baseline-verify v$VERIFY_VERSAO "* && "$out" == *"padrão aplicado pela v2.1.0"* ]]'
@@ -517,7 +517,7 @@ t "snmpd_de_outro: conffile do pacote MODIFICADO (md5 diferente) → é de outro
 
 cp "$TMP/snmpd.outro" "$TMP/snmpd.intocado"
 t "baseline.sh NÃO sobrescreve o snmpd.conf de outro produto (conteúdo idêntico, retorno 1)" no_baseline 'SNMPD_ARQ=$1; SNMPD_OUTRO=sim; V4=1.2.3.4; SNMP_LOCATION=X; SNMP_CONTACT=y; SNMP_USER=u; ! snmpd_gravar_conf && cmp -s "$1" "$2"' "$TMP/snmpd.intocado" "$TMP/snmpd.outro"
-t "...e grava o do baseline (com a marca) quando não é de outro"   no_baseline 'SNMPD_ARQ=$1; SNMPD_OUTRO=nao; V4=1.2.3.4; SNMP_LOCATION=Sala; SNMP_CONTACT=y; SNMP_USER=monitorv3; snmpd_gravar_conf && head -1 "$1" | grep -q "^# Gerado por baseline v2.2.2" && grep -qx "rouser monitorv3 priv" "$1"' "$TMP/snmpd.novo"
+t "...e grava o do baseline (com a marca) quando não é de outro"   no_baseline 'SNMPD_ARQ=$1; SNMPD_OUTRO=nao; V4=1.2.3.4; SNMP_LOCATION=Sala; SNMP_CONTACT=y; SNMP_USER=monitorv3; snmpd_gravar_conf && head -1 "$1" | grep -q "^# Gerado por baseline v2.3.0" && grep -qx "rouser monitorv3 priv" "$1"' "$TMP/snmpd.novo"
 t "resumo: 'snmpd.conf de outro produto — mantido; só o usuário SNMPv3 é conferido'" bash -c 'sed -n "/RESUMO — nada foi alterado/,/read -rp \"Aplicar/p" baseline.sh | grep -q "snmpd.conf de outro produto — mantido; só o usuário SNMPv3 é conferido"'
 t "com snmpd.conf de outro produto o baseline NÃO pede as senhas"  bash -c '
   a=$(grep -n "if \[\[ \"\$SNMPD_OUTRO\" == sim \]\]; then" baseline.sh | head -1 | cut -d: -f1)
@@ -739,14 +739,252 @@ t "verify outro virtualizador: só informa (nem OK, nem AVISO, nem FALHA)" bash 
 t "verify: o item nunca incrementa FALHA"                           bash -c 'sed -n "/^virt_confere()/,/^}/p" baseline-verify.sh | grep -qE "FAIL|chk " && exit 1; exit 0'
 t "verify: seção Virtualizador chama virt_confere com a detecção"   bash -c 'grep -q "^sec \"Virtualizador\"" baseline-verify.sh && grep -q "^virt_confere \"\$(virt_detectar)\"" baseline-verify.sh'
 
+sec "Atualização automática: drop-in 10-baseline.conf de baixa prioridade (systemctl falso)"
+TT="$TMP/tt"; mkdir -p "$TT"
+# systemctl falso: como o systemd, aplica os drop-ins em ordem de nome (o ÚLTIMO vence; "OnCalendar=" vazio zera a lista) e só no daemon-reload
+cat > "$TT/systemctl" <<'EOT'
+#!/usr/bin/env bash
+export LC_ALL=C
+printf '%s\n' "$*" >> "$STUB_TSC"
+calcula() {
+  local f l v; local -a cal=("*-*-* 06:00:00")
+  for f in "$STUB_TDIR"/*.conf; do
+    [[ -f "$f" ]] || continue
+    while IFS= read -r l; do
+      [[ "$l" =~ ^[[:space:]]*OnCalendar[[:space:]]*=(.*)$ ]] || continue
+      v=${BASH_REMATCH[1]}
+      if [[ -z "$v" ]]; then cal=(); continue; fi
+      [[ "$v" =~ ^\*-\*-\*\ ([0-9]{1,2}):([0-9]{2})$ ]] && v=$(printf '*-*-* %02d:%s:00' "$((10#${BASH_REMATCH[1]}))" "${BASH_REMATCH[2]}")
+      cal+=("$v")
+    done < "$f"
+  done
+  (( ${#cal[@]} )) && printf '%s\n' "${cal[@]}"
+}
+case $1 in
+  daemon-reload) calcula > "$STUB_TCAR";;
+  restart) echo "stub: systemctl $*";;
+  show) [[ "${STUB_SHOW_FALHA:-0}" == 1 ]] && exit 1
+        while IFS= read -r c; do [[ -n "$c" ]] && echo "TimersCalendar={ OnCalendar=$c ; next_elapse=Sun 2026-01-04 03:30:00 -03 }"; done < "$STUB_TCAR";;
+esac
+exit 0
+EOT
+chmod +x "$TT/systemctl"
+FMT_ANTIGO='[Timer]\nOnCalendar=\nOnCalendar=*-*-* %s\nRandomizedDelaySec=0\n'      # o que as versões ≤ 2.2.2 gravavam em override.conf
+novo_timer() { # novo_timer NOME -> pasta nova ($TD/d = o diretório de drop-ins, $TD/bk = a pasta de cópias)
+  TD="$TMP/timer/$1"; rm -rf "$TD"; mkdir -p "$TD/d" "$TD/bk"
+  export STUB_TDIR="$TD/d" STUB_TCAR="$TD/carregado" STUB_TSC="$TD/sc"
+}
+carrega() { PATH="$TT:$PATH" systemctl daemon-reload; : > "$STUB_TSC"; }     # o estado "de antes" que o systemd já tinha carregado
+tb() { # tb HORA AGORA -> timer_aplicar do baseline.sh; saída em $TD/out (última linha: FRASE|…), código em TB_RC
+  env PATH="$TT:$PATH" bash -c 'source "$1"; TIMER_DIR=$2; TIMER_ARQ=$2/10-baseline.conf; TIMER_ANTIGO=$2/override.conf; TIMER_DIRS=$2; BK=$3; ATUALIZA_SEGURAR=""
+    AGORA=$5; agora_hhmm() { echo "$AGORA"; }; timer_aplicar "$4"; rc=$?; echo "FRASE|$TIMER_FRASE"; exit $rc' _ "$RAIZ/baseline.sh" "$TD/d" "$TD/bk" "$1" "$2" > "$TD/out" 2>&1
+  TB_RC=$?
+}
+tv() { # tv HORA -> timer_confere do baseline-verify.sh; saída em $TD/vout (última linha: RES pass fail aviso)
+  env PATH="$TT:$PATH" bash -c 'source "$1"; TIMER_DIR=$2; TIMER_ARQ=$2/10-baseline.conf; TIMER_ANTIGO=$2/override.conf; TIMER_DIRS=$2
+    PASS=0; FAIL=0; AVISO=0; timer_confere "$3"; echo "RES $PASS $FAIL $AVISO"' _ "$RAIZ/baseline-verify.sh" "$TD/d" "$1" > "$TD/vout" 2>&1
+}
+tsai()  { grep -qF -- "$1" "$TD/out"; }
+tnsai() { ! grep -qF -- "$1" "$TD/out"; }
+soma_outros() { ( cd "$TD/d" && find . ! -name . ! -name 10-baseline.conf | LC_ALL=C sort | while IFS= read -r f; do sha256sum "$f"; stat -c '%n %s %a %Y' "$f"; done ); }   # conteúdo, lista, modo e data
+
+novo_timer limpo; carrega; tb 03:30 01:00
+t "grava 10-baseline.conf (comentário + as quatro linhas) e NÃO cria override.conf" bash -c '
+  [[ ! -e "$1/override.conf" && $(ls "$1") == 10-baseline.conf && $(stat -c %a "$1/10-baseline.conf") == 644 ]] &&
+  [[ "$(cat "$1/10-baseline.conf")" == "# Gerado por baseline v$2 — outro drop-in deste diretório com nome posterior prevalece, de propósito"$'"'"'\n[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:30\nRandomizedDelaySec=0'"'"' ]]' _ "$TD/d" "$(sed -n 's/^VERSAO="\(.*\)"$/\1/p' baseline.sh)"
+t "sem outro drop-in: [OK] \"Atualização automática às 03:30\", sem AVISO, retorno 0" bash -c 'grep -qF "[OK]" "$1" && grep -qF "Atualização automática às 03:30" "$1" && ! grep -qF "[AVISO]" "$1" && grep -qxF "FRASE|Atualização automática às 03:30" "$1" && [[ $2 == 0 ]]' _ "$TD/out" "$TB_RC"
+t "recarrega o systemd e reagenda os dois timers (apt-daily.timer continua sem drop-in)" bash -c 'grep -qx "daemon-reload" "$1" && grep -qx "restart apt-daily.timer apt-daily-upgrade.timer" "$1" && grep -qx "enable apt-daily.timer apt-daily-upgrade.timer" "$1" && ! grep -q "apt-daily.timer.d" "$2"' _ "$STUB_TSC" "$RAIZ/baseline.sh"
+cp "$TD/d/10-baseline.conf" "$TD/primeira"; tb 03:30 10:00
+t "rodar de novo com o mesmo horário: arquivo idêntico, nada a avisar" bash -c 'cmp -s "$1/d/10-baseline.conf" "$1/primeira" && ! grep -qF "[AVISO]" "$1/out"' _ "$TD"
+
+for H in 06:00 23:45; do
+  novo_timer "migra-$H"; printf "$FMT_ANTIGO" "$H" > "$TD/d/override.conf"; cp "$TD/d/override.conf" "$TD/orig"; carrega; tb 03:30 01:00
+  t "migração: override.conf no formato do baseline ($H) é MOVIDO para a pasta de cópias, byte a byte, e o baseline diz" bash -c '
+    [[ ! -e "$1/d/override.conf" ]] && cmp -s "$1/bk/d/override.conf" "$1/orig" && grep -qF "[OK]" "$1/out" && grep -qF "override.conf das versões anteriores do baseline movido para $1/bk/d" "$1/out"' _ "$TD"
+  t "migração ($H): depois de mover, vale o horário do baseline" bash -c 'grep -qxF "FRASE|Atualização automática às 03:30" "$1/out" && ! grep -qF "fica como reserva" "$1/out" && [[ $2 == 0 ]]' _ "$TD" "$TB_RC"
+done
+nao_migra() { # nao_migra NOME CONTEÚDO(printf) -> override.conf que NÃO é do baseline, mais dois arquivos de outros produtos
+  novo_timer "$1"; printf "$2" > "$TD/d/override.conf"; printf '[Timer]\nOnCalendar=*-*-* 02:00\n' > "$TD/d/05-antes.conf"; printf '[Timer]\nPersistent=true\n' > "$TD/d/janela-madrugada.conf"
+  touch -d '2020-01-01 00:00:00' "$TD/d"/*.conf; soma_outros > "$TD/antes.sum"; carrega; tb 03:30 01:00; soma_outros > "$TD/depois.sum"
+}
+nao_migra linha-a-mais '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 06:00\nRandomizedDelaySec=0\nPersistent=true\n'
+t "override.conf com uma linha a mais NÃO é movido e gera o aviso" bash -c 'cmp -s "$1/antes.sum" "$1/depois.sum" && [[ ! -e "$1/bk/d" ]] && grep -qF "[AVISO]" "$1/out" && grep -qF "override.conf não é do baseline (conteúdo diferente do que as versões ≤ 2.2.2 gravavam): fica onde está e prevalece sobre o 10-baseline.conf" "$1/out"' _ "$TD"
+t "...e a frase diz a verdade: vale o horário do override.conf (06:00)" tsai "Atualização automática: vale o horário de override.conf (06:00); o do baseline (03:30) fica como reserva"
+nao_migra com-comentario '# ajustado pelo operador\n[Timer]\nOnCalendar=\nOnCalendar=*-*-* 06:00\nRandomizedDelaySec=0\n'
+t "override.conf com comentário NÃO é movido e gera o aviso" bash -c 'cmp -s "$1/antes.sum" "$1/depois.sum" && [[ ! -e "$1/bk/d" ]] && grep -qF "override.conf não é do baseline" "$1/out"' _ "$TD"
+nao_migra outro-delay '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 06:00\nRandomizedDelaySec=30m\n'
+t "override.conf com RandomizedDelaySec diferente NÃO é movido e gera o aviso" bash -c 'cmp -s "$1/antes.sum" "$1/depois.sum" && [[ ! -e "$1/bk/d" ]] && grep -qF "override.conf não é do baseline" "$1/out"' _ "$TD"
+nao_migra hora-invalida '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 25:00\nRandomizedDelaySec=0\n'
+t "override.conf com hora inválida (25:00) NÃO é movido" bash -c 'cmp -s "$1/antes.sum" "$1/depois.sum" && [[ ! -e "$1/bk/d" ]]' _ "$TD"
+nao_migra sem-quebra-final '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 06:00\nRandomizedDelaySec=0'
+t "override.conf sem a quebra de linha final NÃO é movido" bash -c 'cmp -s "$1/antes.sum" "$1/depois.sum" && [[ ! -e "$1/bk/d" ]]' _ "$TD"
+novo_timer outros; printf "$FMT_ANTIGO" 06:00 > "$TD/d/override.conf"; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:48\n' > "$TD/d/janela-madrugada.conf"; printf '[Timer]\nOnCalendar=*-*-* 02:00\n' > "$TD/d/05-antes.conf"
+touch -d '2020-01-01 00:00:00' "$TD/d"/*.conf; ( soma_outros | grep -v override.conf ) > "$TD/antes.sum"; carrega; tb 03:30 01:00; soma_outros > "$TD/depois.sum"
+t "migrando o override.conf, os OUTROS arquivos do diretório ficam byte a byte iguais (conteúdo, lista e datas)" cmp -s "$TD/antes.sum" "$TD/depois.sum"
+t "timer_antigo_do_baseline: só o formato exato, com HH:MM válido; nunca um link" no_baseline '
+  d=$1; printf "$2" 00:00 > "$d/a"; printf "$2" 23:59 > "$d/b"; printf "$2" 24:00 > "$d/c"; printf "$2" 6:00 > "$d/e"; { printf "$2" 06:00; echo; } > "$d/f"; ln -s "$d/a" "$d/l"; timer_gerar 03:30 > "$d/n"
+  timer_antigo_do_baseline "$d/a" && timer_antigo_do_baseline "$d/b" && ! timer_antigo_do_baseline "$d/c" && ! timer_antigo_do_baseline "$d/e" && ! timer_antigo_do_baseline "$d/f" &&
+  ! timer_antigo_do_baseline "$d/l" && ! timer_antigo_do_baseline "$d/n" && ! timer_antigo_do_baseline "$d/nao-existe"' "$(mktemp -d -p "$TMP")" "$FMT_ANTIGO"
+t "política: o baseline não grava mais override.conf; o único mv do diretório do timer é o da migração" bash -c '
+  ! grep -nE ">[^|]*(override\.conf|TIMER_ANTIGO)" baseline.sh && [[ $(grep -cE "(^|[ ;&])mv .*TIMER_" baseline.sh) == 1 ]] && grep -q "mv \"\$TIMER_ANTIGO\" \"\$dest/\"" baseline.sh && ! grep -nE "(^|[ ;&|])rm .*TIMER_" baseline.sh'
+
+novo_timer zz; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:48\nRandomizedDelaySec=0\n' > "$TD/d/zz-outro.conf"; cp "$TD/d/zz-outro.conf" "$TD/orig"; carrega; tb 03:30 01:00
+t "horário efetivo: zz-outro.conf posterior → AVISO com a frase exata e o nome dele" bash -c 'grep -F "[AVISO]" "$1" | grep -qF "Atualização automática: vale o horário de zz-outro.conf (03:48); o do baseline (03:30) fica como reserva" && ! grep -F "[OK]" "$1" | grep -q "Atualização automática"' _ "$TD/out"
+t "...código de saída inalterado (0), 10-baseline.conf gravado como reserva e zz-outro.conf intocado" bash -c '[[ $2 == 0 ]] && grep -qx "OnCalendar=\*-\*-\* 03:30" "$1/d/10-baseline.conf" && cmp -s "$1/d/zz-outro.conf" "$1/orig"' _ "$TD" "$TB_RC"
+t "...e a frase guardada para o resumo final é a mesma" tsai "FRASE|Atualização automática: vale o horário de zz-outro.conf (03:48); o do baseline (03:30) fica como reserva"
+novo_timer antes; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 02:00\n' > "$TD/d/05-antes.conf"; carrega; tb 03:30 01:00
+t "drop-in de nome ANTERIOR não prevalece: vale o do baseline" tsai "FRASE|Atualização automática às 03:30"
+novo_timer sem-calendar; printf '[Timer]\nPersistent=false\n' > "$TD/d/zz-outro.conf"; carrega; tb 03:30 01:00
+t "drop-in posterior SEM OnCalendar= não muda o horário: vale o do baseline" tsai "FRASE|Atualização automática às 03:30"
+novo_timer soma; printf '[Timer]\nOnCalendar=*-*-* 04:10\n' > "$TD/d/zz-outro.conf"; carrega; tb 03:30 01:00
+t "drop-in posterior que SOMA um horário (sem zerar): os dois aparecem" tsai "vale o horário de zz-outro.conf (03:30, 04:10); o do baseline (03:30) fica como reserva"
+novo_timer dois; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:48\n' > "$TD/d/janela-madrugada.conf"; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 05:15\n' > "$TD/d/zz-outro.conf"; carrega; tb 03:30 01:00
+t "dois drop-ins posteriores: cita o ÚLTIMO em ordem de nome, que é quem vence" tsai "vale o horário de zz-outro.conf (05:15)"
+novo_timer ilegivel; carrega; STUB_SHOW_FALHA=1 tb 03:30 01:00
+t "systemctl show indisponível: AVISO \"não consegui ler o horário efetivo\", retorno 0" bash -c 'grep -F "[AVISO]" "$1" | grep -qF "10-baseline.conf gravado com 03:30, mas não consegui ler o horário efetivo" && [[ $2 == 0 ]]' _ "$TD/out" "$TB_RC"
+t "timer_efetivo lê a saída real do systemctl show (uma linha por OnCalendar)" bash -c '
+  mkdir -p "$2"; printf "#!/usr/bin/env bash\ncat \"\$STUB_FIXO\"\n" > "$2/systemctl"; chmod +x "$2/systemctl"; export STUB_FIXO="$2/fixo"; PATH="$2:$PATH"; source "$1"
+  echo "TimersCalendar={ OnCalendar=*-*-* 06:45:00 ; next_elapse=Sat 2026-12-12 06:45:00 -03 }" > "$STUB_FIXO"; [[ $(timer_efetivo) == 06:45 ]] || exit 1
+  echo "TimersCalendar={ OnCalendar=Mon *-*-* 03:30:00 ; next_elapse=n/a }" > "$STUB_FIXO"; [[ $(timer_efetivo) == "Mon *-*-* 03:30:00" ]] || exit 1
+  : > "$STUB_FIXO"; [[ -z $(timer_efetivo) ]]' _ "$RAIZ/baseline.sh" "$TMP/tfixo"
+
+AVISO_PERDIDA="já passou hoje: ao reagendar o timer, o systemd pode disparar a atualização automática agora"
+novo_timer perdida; carrega; tb 03:30 10:00
+t "execução perdida: horário novo (03:30) já passou às 10:00 → avisa ANTES de reagendar" bash -c '
+  a=$(grep -nF "$2" "$1" | head -1 | cut -d: -f1); b=$(grep -n "^stub: systemctl restart" "$1" | head -1 | cut -d: -f1); [[ -n $a && -n $b && $a -lt $b ]] && grep -F "$2" "$1" | grep -qF "(03:30)"' _ "$TD/out" "$AVISO_PERDIDA"
+novo_timer nao-perdida; carrega; tb 03:30 02:10
+t "horário novo (03:30) ainda NÃO passou às 02:10 → sem o aviso" tnsai "$AVISO_PERDIDA"
+novo_timer incidente; printf "$FMT_ANTIGO" 03:48 > "$TD/d/override.conf"; carrega; tb 06:45 10:00
+t "o caso visto no servidor: 03:48 → 06:45 reagendado às 10:00 → avisa" tsai "O horário que passa a valer (06:45) $AVISO_PERDIDA"
+novo_timer inalterado; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:48\n' > "$TD/d/zz-outro.conf"; carrega; tb 03:30 10:00
+t "horário efetivo que NÃO mudou (outro drop-in já valia) → sem o aviso, mesmo já passado" tnsai "$AVISO_PERDIDA"
+t "timer_ja_passou: relógio injetado, minuto exato, lista e expressão que não é HH:MM" no_baseline '
+  timer_ja_passou 03:30 03:30 && timer_ja_passou 03:30 03:31 && ! timer_ja_passou 03:30 03:29 && timer_ja_passou 09:05 10:00 && ! timer_ja_passou 23:00 04:00 &&
+  timer_ja_passou "03:30, 23:00" 04:00 && ! timer_ja_passou "Mon *-*-* 03:30:00" 04:00 && ! timer_ja_passou "" 04:00
+  agora_hhmm() { echo 08:00; }; timer_ja_passou 07:59 && ! timer_ja_passou 08:01'
+
+novo_timer v-novo; ( source ./baseline.sh; timer_gerar 03:30 ) > "$TD/d/10-baseline.conf"; carrega; tv 03:30
+t "verify: arquivo novo → OK (arquivo e horário efetivo): 2 OK, 0 FALHA, 0 AVISO" bash -c 'grep -qx "RES 2 0 0" "$1" && grep -qF "Atualização automática às 03:30 (10-baseline.conf)" "$1" && grep -qF "Horário efetivo da atualização automática: 03:30 (o do baseline)" "$1"' _ "$TD/vout"
+novo_timer v-antigo; printf "$FMT_ANTIGO" 03:30 > "$TD/d/override.conf"; carrega; tv 03:30
+t "verify: só o arquivo antigo, no formato do baseline → AVISO \"rode o baseline para migrar\", nunca FALHA" bash -c 'grep -qx "RES 1 0 1" "$1" && grep -F "[AVISO]" "$1" | grep -qF "rode o baseline para migrar"' _ "$TD/vout"
+novo_timer v-outro; ( source ./baseline.sh; timer_gerar 03:30 ) > "$TD/d/10-baseline.conf"; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:48\n' > "$TD/d/janela-madrugada.conf"; carrega; tv 03:30
+t "verify: outro drop-in prevalece → AVISO com o nome do arquivo, nunca FALHA" bash -c 'grep -qx "RES 1 0 1" "$1" && grep -F "[AVISO]" "$1" | grep -qF "Horário efetivo da atualização automática: vale o de janela-madrugada.conf (03:48); o do baseline (03:30) fica como reserva"' _ "$TD/vout"
+novo_timer v-nenhum; carrega; tv 03:30
+t "verify: nenhum dos dois arquivos → FALHA (como antes)" bash -c 'grep -q "^RES 0 1 " "$1" && grep -F "[FALHA]" "$1" | grep -qF "Atualização automática às 03:30"' _ "$TD/vout"
+novo_timer v-hora; ( source ./baseline.sh; timer_gerar 04:30 ) > "$TD/d/10-baseline.conf"; carrega; tv 03:30
+t "verify: arquivo novo com horário diferente do baseline.env → FALHA" grep -q '^RES 0 1 ' "$TD/vout"
+novo_timer v-alheio; printf '# de outro\n[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:30\n' > "$TD/d/override.conf"; carrega; tv 03:30
+t "verify: override.conf que NÃO é do baseline não conta como arquivo do baseline → FALHA" grep -q '^RES 1 1 0$' "$TD/vout"
+novo_timer v-sem-reserva; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:48\n' > "$TD/d/janela-madrugada.conf"; carrega; tv 03:30
+t "verify: sem arquivo do baseline, MAS outro drop-in prevalece → AVISO \"o arquivo de reserva do baseline não existe\", nunca FALHA" bash -c 'grep -qx "RES 0 0 2" "$1" && grep -F "[AVISO]" "$1" | grep -qF "Atualização automática às 03:30: o arquivo de reserva do baseline não existe; vale o horário de janela-madrugada.conf; rode o baseline para recriá-lo"' _ "$TD/vout"
+novo_timer v-sem-reserva-anterior; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:48\n' > "$TD/d/05-antes.conf"; carrega; tv 03:30
+t "verify: sem arquivo do baseline e sem outro PREVALECENDO (drop-in de nome anterior não conta) → continua FALHA" bash -c 'grep -q "^RES 0 1 " "$1" && ! grep -qF "arquivo de reserva" "$1"' _ "$TD/vout"
+novo_timer v-hora-outro; ( source ./baseline.sh; timer_gerar 04:30 ) > "$TD/d/10-baseline.conf"; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:48\n' > "$TD/d/janela-madrugada.conf"; carrega; tv 03:30
+t "verify: 10-baseline.conf EXISTE com horário diferente do baseline.env → FALHA, mesmo com outro prevalecendo" grep -qx 'RES 0 1 1' "$TD/vout"
+t "verify: o bloco da atualização automática é CÓPIA EXATA do baseline.sh" bash -c '
+  f="timer_antigo_do_baseline timer_efetivo timer_quem_prevalece timer_estado segurar_do_disco segurar_tem_unbound"
+  a=$(source ./baseline.sh; declare -f $f; echo "$APT_CONF_52|$TIMER_UNIT|$TIMER_DIR|$TIMER_ARQ|$TIMER_ANTIGO|$TIMER_DIRS|$SEGURAR_AVISO_UNBOUND")
+  b=$(source ./baseline-verify.sh; declare -f $f; echo "$APT_CONF_52|$TIMER_UNIT|$TIMER_DIR|$TIMER_ARQ|$TIMER_ANTIGO|$TIMER_DIRS|$SEGURAR_AVISO_UNBOUND")
+  [[ -n $a && "$a" == "$b" ]]'
+t "verify: a seção Sistema confere pelo timer_confere (não mais o grep no override.conf)" bash -c 'grep -q "^timer_confere \"\$HORA\"" baseline-verify.sh && ! grep -n "^chk.*override.conf" baseline-verify.sh'
+t "fluxo: a etapa 1 chama timer_aplicar; o resumo (antes de Aplicar?) e o fim dizem o horário que vale" bash -c '
+  grep -q "^timer_aplicar \"\$HORA\"" baseline.sh && sed -n "/RESUMO — nada foi alterado/,/read -rp \"Aplicar/p" baseline.sh | grep -q "timer_quem_prevalece" &&
+  sed -n "/^echo \" Concluído/,\$p" baseline.sh | grep -q "echo \" \$TIMER_FRASE\""'
+t "a volta automática não inclui a etapa 1: gerar_volta não cita o timer nem o apt" bash -c '! sed -n "/^gerar_volta()/,/^}/p" baseline.sh | grep -nE "TIMER_|apt-daily|APT_CONF|52baseline|override\.conf"'
+
+sec "ATUALIZA_SEGURAR: o disco vence o arquivo de respostas; unbound só avisa"
+SG="$TMP/seg"; mkdir -p "$SG"
+( source ./baseline.sh; apt52_gerar "unbound" ) > "$SG/unbound"; ( source ./baseline.sh; apt52_gerar "" ) > "$SG/vazio"; ( source ./baseline.sh; apt52_gerar "bind9 postgresql-16" ) > "$SG/dois"
+printf '// editado à mão\nUnattended-Upgrade::Automatic-Reboot "false";\nUnattended-Upgrade::Package-Blacklist {\n  "bind9";\n  // "unbound";\n};\n' > "$SG/multilinha"
+printf 'Unattended-Upgrade::Automatic-Reboot "false";\nUnattended-Upgrade::Package-Blacklist { "unbound";\n' > "$SG/quebrado"
+printf 'Unattended-Upgrade::Package-Blacklist { "linux-image-.*"; };\n' > "$SG/regex"
+sug() { no_baseline 'APT_CONF_52=$1; segurar_sugestao "$2"; echo "PADRAO=[$SEG_PADRAO]"; echo "NOTA=[$SEG_NOTA]"' "$1" "$2" > "$SG/out" 2>&1; }
+t "segurar_do_disco lê o que o baseline grava (um, vários, nenhum) e um arquivo editado à mão em várias linhas" no_baseline '
+  [[ $(segurar_do_disco "$1/unbound") == unbound && $(segurar_do_disco "$1/dois") == "bind9 postgresql-16" && -z $(segurar_do_disco "$1/vazio") && $(segurar_do_disco "$1/multilinha") == bind9 ]] && segurar_do_disco "$1/vazio" >/dev/null' "$SG"
+t "segurar_do_disco: arquivo ausente ou bloco sem fechar → ilegível (retorno 1)" no_baseline '! segurar_do_disco "$1/nao-existe" >/dev/null && ! segurar_do_disco "$1/quebrado" >/dev/null' "$SG"
+cp "$SG/vazio" "$SG/52baseline"; sug "$SG/52baseline" unbound
+t "disco SEM o pacote × baseline.env com unbound → sugere o do disco (vazio) e diz que diferem" bash -c 'grep -qx "PADRAO=\[\]" "$1" && grep -qxF "NOTA=[O 52baseline do disco (nenhum pacote) difere do baseline.env (unbound): a sugestão é o que está no disco.]" "$1"' _ "$SG/out"
+cp "$SG/dois" "$SG/52baseline"; sug "$SG/52baseline" unbound
+t "disco com outros pacotes × baseline.env → sugere os do disco e diz" bash -c 'grep -qx "PADRAO=\[bind9 postgresql-16\]" "$1" && grep -qF "O 52baseline do disco (bind9 postgresql-16) difere do baseline.env (unbound)" "$1"' _ "$SG/out"
+sug "$SG/unbound" unbound
+t "disco e baseline.env iguais → o valor salvo, em silêncio" bash -c 'grep -qx "PADRAO=\[unbound\]" "$1" && grep -qx "NOTA=\[\]" "$1"' _ "$SG/out"
+sug "$SG/dois" "postgresql-16 bind9"
+t "mesmos pacotes em outra ordem → iguais, em silêncio" bash -c 'grep -qx "PADRAO=\[postgresql-16 bind9\]" "$1" && grep -qx "NOTA=\[\]" "$1"' _ "$SG/out"
+sug "$SG/vazio" ""
+t "os dois vazios → vazio, em silêncio" bash -c 'grep -qx "PADRAO=\[\]" "$1" && grep -qx "NOTA=\[\]" "$1"' _ "$SG/out"
+sug "$SG/nao-existe" unbound
+t "52baseline ausente → o valor salvo, como antes" bash -c 'grep -qx "PADRAO=\[unbound\]" "$1" && grep -qx "NOTA=\[\]" "$1"' _ "$SG/out"
+sug "$SG/quebrado" bind9
+t "52baseline ilegível (bloco sem fechar) → o valor salvo" bash -c 'grep -qx "PADRAO=\[bind9\]" "$1" && grep -qx "NOTA=\[\]" "$1"' _ "$SG/out"
+sug "$SG/regex" bind9
+t "52baseline com algo que não é nome de pacote (expressão) → o valor salvo" bash -c 'grep -qx "PADRAO=\[bind9\]" "$1" && grep -qx "NOTA=\[\]" "$1"' _ "$SG/out"
+t "a pergunta sugere SEG_PADRAO (não mais o p ATUALIZA_SEGURAR direto) e mostra a nota" bash -c '
+  grep -B1 "^pergunta ATUALIZA_SEGURAR" baseline.sh | grep -q "^segurar_sugestao \"\$(p ATUALIZA_SEGURAR)\"" && sed -n "/^pergunta ATUALIZA_SEGURAR/,/val_pacotes sim/p" baseline.sh | grep -q "SEG_NOTA.*\"\$SEG_PADRAO\" val_pacotes sim"'
+t "o texto da pergunta não recomenda mais unbound (nem como exemplo) e traz a explicação nova" bash -c '
+  p=$(sed -n "/^pergunta ATUALIZA_SEGURAR/,/val_pacotes sim/p" baseline.sh); ! grep -q "use: unbound" baseline.sh && ! grep -qi "unbound" <<<"$p" &&
+  grep -qF "Pacote segurado NÃO recebe correção de segurança sozinho: use só para o que você atualiza à mão com disciplina." <<<"$p" &&
+  grep -qF "Em servidor com um produto que cuida do reinício dos próprios serviços (ex.: DNS Admin ≥ 0.34), deixe vazio." <<<"$p"'
+t "padrão de 1.ª execução continua vazio"   no_baseline 'declare -A PADRAO=(); p() { echo "${PADRAO[$1]:-${2:-}}"; }; APT_CONF_52=/nao/existe; segurar_sugestao "$(p ATUALIZA_SEGURAR)"; [[ -z $SEG_PADRAO && -z $SEG_NOTA ]]'
+t "'nenhum' e '-' esvaziam a lista (dá para tirar um pacote sugerido); nomes continuam valendo" no_baseline 'val_pacotes nenhum && [[ -z $VALOR ]] && val_pacotes - && [[ -z $VALOR ]] && val_pacotes "bind9,postgresql-16" && [[ $VALOR == "bind9 postgresql-16" ]] && ! val_pacotes "Bind9" && ! val_pacotes "a;b"'
+t "arquivo de respostas: ATUALIZA_SEGURAR vazio, 'nenhum' e lista" no_baseline 'declare -A RESP=([ATUALIZA_SEGURAR]=""); pergunta ATUALIZA_SEGURAR T "" "" "unbound" val_pacotes sim >/dev/null; [[ -z $ATUALIZA_SEGURAR ]]
+  declare -A RESP=([ATUALIZA_SEGURAR]="nenhum"); pergunta ATUALIZA_SEGURAR T "" "" "unbound" val_pacotes sim >/dev/null; [[ -z $ATUALIZA_SEGURAR ]]
+  declare -A RESP=([ATUALIZA_SEGURAR]="bind9 unbound"); pergunta ATUALIZA_SEGURAR T "" "" "" val_pacotes sim >/dev/null; [[ $ATUALIZA_SEGURAR == "bind9 unbound" ]]'
+t "com unbound na resposta: AVISO no resumo (antes de Aplicar?) e no fim; nunca bloqueia" bash -c '
+  ( source ./baseline.sh; segurar_tem_unbound "bind9 unbound" && segurar_tem_unbound unbound && ! segurar_tem_unbound "" && ! segurar_tem_unbound "unbound-anchor libunbound8" &&
+    [[ $SEGURAR_AVISO_UNBOUND == *"o resolvedor não recebe correção de segurança sozinho"* ]] ) &&
+  sed -n "/RESUMO — nada foi alterado/,/read -rp \"Aplicar/p" baseline.sh | grep -q "segurar_tem_unbound \"\$ATUALIZA_SEGURAR\" && aviso \"Fora da auto: \$SEGURAR_AVISO_UNBOUND" &&
+  sed -n "/^echo \" Concluído/,\$p" baseline.sh | grep -q "segurar_tem_unbound" && ! grep -nE "segurar_tem_unbound[^#]*(pare|exit)" baseline.sh'
+t "apt52_gerar: com pacotes grava o Package-Blacklist; sem pacotes, só o Automatic-Reboot" bash -c 'grep -qx "Unattended-Upgrade::Package-Blacklist { \"bind9\"; \"postgresql-16\"; };" "$1/dois" && ! grep -q Package-Blacklist "$1/vazio" && grep -qx "Unattended-Upgrade::Automatic-Reboot \"false\";" "$1/vazio"' _ "$SG"
+vs() { no_verify 'APT_CONF_52=$1; PASS=0; FAIL=0; AVISO=0; segurar_confere "$2"; echo "RES $PASS $FAIL $AVISO"' "$1" "$2" > "$SG/vout" 2>&1; }
+cp "$SG/vazio" "$SG/52baseline"; vs "$SG/52baseline" unbound
+t "verify: pacote no baseline.env que NÃO está mais no 52baseline → AVISO \"o disco difere do baseline.env\", não FALHA" bash -c 'grep -qx "RES 0 0 1" "$1" && grep -F "[AVISO]" "$1" | grep -qF "o disco difere do baseline.env: unbound foi tirado do 52baseline; a reexecução do baseline alinha"' _ "$SG/vout"
+cp "$SG/dois" "$SG/52baseline"; vs "$SG/52baseline" "bind9 unbound postgresql-16"
+t "verify: só o pacote tirado vira AVISO; os que continuam no disco são OK" bash -c 'grep -qx "RES 2 0 1" "$1" && grep -F "[AVISO]" "$1" | grep -qF "unbound foi tirado"' _ "$SG/vout"
+vs "$SG/dois" "bind9 postgresql-16"
+t "verify: pacotes do baseline.env todos no 52baseline → OK" grep -qx "RES 2 0 0" "$SG/vout"
+vs "$SG/nao-existe" unbound
+t "verify: 52baseline AUSENTE → continua FALHA" bash -c 'grep -qx "RES 0 1 0" "$1" && grep -qF "[FALHA]" "$1"' _ "$SG/vout"
+vs "$SG/quebrado" unbound
+t "verify: 52baseline ILEGÍVEL (bloco sem fechar) → continua FALHA" grep -qx "RES 0 1 0" "$SG/vout"
+t "verify: a seção Sistema confere os pacotes pelo segurar_confere" bash -c 'grep -q "^segurar_confere \"\$(e ATUALIZA_SEGURAR)\"" baseline-verify.sh && ! grep -n "^for pk in \$(e ATUALIZA_SEGURAR)" baseline-verify.sh'
+vu() { no_verify 'APT_CONF_52=$1; PASS=0; FAIL=0; AVISO=0; segurar_confere_unbound "$2"; echo "RES $PASS $FAIL $AVISO"' "$1" "$2" > "$SG/vout" 2>&1; }
+vu "$SG/unbound" unbound
+t "verify: unbound no 52baseline → AVISO \"o resolvedor não recebe correção de segurança sozinho\", nunca FALHA" bash -c 'grep -qx "RES 0 0 1" "$1" && grep -F "[AVISO]" "$1" | grep -qF "o resolvedor não recebe correção de segurança sozinho"' _ "$SG/vout"
+vu "$SG/vazio" unbound
+t "verify: unbound só no baseline.env (já tirado do disco) → sem o aviso" grep -qx "RES 0 0 0" "$SG/vout"
+vu "$SG/nao-existe" unbound
+t "verify: 52baseline ausente → vale a lista do baseline.env (AVISO)" grep -qx "RES 0 0 1" "$SG/vout"
+vu "$SG/dois" "bind9 postgresql-16"
+t "verify: sem unbound → nada" grep -qx "RES 0 0 0" "$SG/vout"
+
+sec "Horário sugerido da atualização automática: madrugada, 1 h entre servidores redundantes"
+t "pergunta HORA: exemplo 03:30/04:30, texto de madrugada fora do pico, padrão de 1.ª execução 03:30 (não mais 06:00/07:00)" bash -c '
+  p=$(sed -n "/^pergunta HORA /,/val_hora\$/p" baseline.sh)
+  grep -qF "\"03:30 no primeiro, 04:30 no segundo\" \"\$(p HORA 03:30)\" val_hora" <<<"$p" && grep -qF "de madrugada, fora do pico" <<<"$p" &&
+  grep -qF "com pelo menos 1 h de diferença" <<<"$p" && ! grep -qE "0[67]:00" <<<"$p"'
+t "reexecução continua sugerindo o HORA salvo; 1.ª execução sugere 03:30" no_baseline '
+  p() { echo "${PADRAO[$1]:-${2:-}}"; }; declare -A PADRAO=([HORA]=06:45); [[ $(p HORA 03:30) == 06:45 ]] || exit 1; declare -A PADRAO=(); [[ $(p HORA 03:30) == 03:30 ]]'
+t "o p() do script é esse mesmo (valor salvo, senão o padrão)" grep -qxF 'p() { echo "${PADRAO[$1]:-${2:-}}"; }' baseline.sh
+
+sec "Documentação da 2.3.0: sem a recomendação antiga, com a explicação nova"
+t "respostas.exemplo.env e README não mandam mais segurar o unbound em servidor DNS" bash -c '! grep -n "Num servidor DNS: ATUALIZA_SEGURAR" respostas.exemplo.env README.md && ! grep -n "ATUALIZA_SEGURAR=\"unbound\"" respostas.exemplo.env README.md && ! grep -n "não toca (ex.: \`unbound\`)" README.md'
+t "respostas.exemplo.env: HORA de madrugada, ATUALIZA_SEGURAR vazio e a explicação nova" bash -c 'grep -qx "HORA=\"03:30\"" respostas.exemplo.env && grep -qx "ATUALIZA_SEGURAR=\"\"" respostas.exemplo.env && grep -q "NÃO recebe correção de segurança sozinho" respostas.exemplo.env'
+t "o respostas.exemplo.env continua sendo aceito chave a chave (HORA e ATUALIZA_SEGURAR)" no_baseline 'declare -A RESP=(); ler_kv "$1" RESP; pergunta HORA T "" "" "" val_hora >/dev/null && pergunta ATUALIZA_SEGURAR T "" "" "" val_pacotes sim >/dev/null && [[ $HORA == 03:30 && -z $ATUALIZA_SEGURAR ]]' "$RAIZ/respostas.exemplo.env"
+t "README: tabela da etapa 1, a reexecução e o baseline-verify falam do 10-baseline.conf" bash -c 'grep -q "^| 1. Sistema .*10-baseline.conf" README.md && sed -n "/^## Rodar de novo/,/^## /p" README.md | grep -q "override.conf" && grep -q "horário efetivo" README.md'
+t "CHANGELOG 2.3.0: Corrigido, Mudou e o contrato sem chave alterada" bash -c 's=$(sed -n "/^## 2.3.0/,/^## 2.2.2/p" CHANGELOG.md); grep -q "^### Corrigido" <<<"$s" && grep -q "^### Mudou" <<<"$s" && grep -A3 "^### Contrato do baseline.env" <<<"$s" | grep -qi "nenhuma chave alterada"'
+t "release 2.3.0 explica a atualização a partir de uma versão anterior" bash -c 'grep -q "^## Atualizando de uma versão anterior" docs/release-v2.3.0.md && grep -q "override.conf" docs/release-v2.3.0.md && grep -q "nada a migrar" docs/release-v2.3.0.md'
+t "nenhum dado de instalação no que a 2.3.0 trouxe (sem IPv4 fora dos de documentação)" bash -c '
+  ! { sed -n "/^## 2.3.0/,/^## 2.2.2/p" CHANGELOG.md; cat docs/release-v2.3.0.md respostas.exemplo.env; sed -n "/^sec \"Atualização automática: drop-in/,/^sec \"volta.sh/p" tests/run.sh; } |
+    grep -oE "\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b" | grep -vE "^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)"'
+
 sec "volta.sh: restaura SÓ o que o baseline grava (tests/volta.sh)"
 N=$((N+1))
 if bash tests/volta.sh; then echo "  ok    volta.sh restaura só os arquivos/regras do baseline"; else echo "  FALHA volta.sh"; FALHAS=$((FALHAS+1)); fi
 
 sec "Versão marcada: SHA256SUMS"
 t "SHA256SUMS confere com os scripts (regenere: sha256sum baseline.sh baseline-verify.sh > SHA256SUMS)" sha256sum -c --quiet SHA256SUMS
-t "texto da release traz os dois sha256" bash -c 'for f in baseline.sh baseline-verify.sh; do h=$(sha256sum "$f" | cut -d" " -f1); grep -q "$h" docs/release-v2.2.2.md || exit 1; done'
-t "README aponta para v2.2.2" bash -c 'grep -q "v2.2.2/baseline.sh" README.md && ! grep -q "v2.2.0/baseline" README.md'
+t "texto da release traz os dois sha256" bash -c 'for f in baseline.sh baseline-verify.sh; do h=$(sha256sum "$f" | cut -d" " -f1); grep -q "$h" docs/release-v2.3.0.md || exit 1; done'
+t "README aponta para v2.3.0" bash -c 'grep -q "v2.3.0/baseline.sh" README.md && ! grep -q "v2.2.[0-9]/baseline" README.md'
 
 sec "sshd real (tests/integracao.sh)"
 if command -v sshd >/dev/null 2>&1 && command -v ssh >/dev/null 2>&1; then
