@@ -939,6 +939,15 @@ t "verify: 52baseline ausente → vale a lista do baseline.env (AVISO)" grep -qx
 vu "$SG/dois" "bind9 postgresql-16"
 t "verify: sem unbound → nada" grep -qx "RES 0 0 0" "$SG/vout"
 
+sec "Horário sugerido da atualização automática: madrugada, 1 h entre servidores redundantes"
+t "pergunta HORA: exemplo 03:30/04:30, texto de madrugada fora do pico, padrão de 1.ª execução 03:30 (não mais 06:00/07:00)" bash -c '
+  p=$(sed -n "/^pergunta HORA /,/val_hora\$/p" baseline.sh)
+  grep -qF "\"03:30 no primeiro, 04:30 no segundo\" \"\$(p HORA 03:30)\" val_hora" <<<"$p" && grep -qF "de madrugada, fora do pico" <<<"$p" &&
+  grep -qF "com pelo menos 1 h de diferença" <<<"$p" && ! grep -qE "0[67]:00" <<<"$p"'
+t "reexecução continua sugerindo o HORA salvo; 1.ª execução sugere 03:30" no_baseline '
+  p() { echo "${PADRAO[$1]:-${2:-}}"; }; declare -A PADRAO=([HORA]=06:45); [[ $(p HORA 03:30) == 06:45 ]] || exit 1; declare -A PADRAO=(); [[ $(p HORA 03:30) == 03:30 ]]'
+t "o p() do script é esse mesmo (valor salvo, senão o padrão)" grep -qxF 'p() { echo "${PADRAO[$1]:-${2:-}}"; }' baseline.sh
+
 sec "volta.sh: restaura SÓ o que o baseline grava (tests/volta.sh)"
 N=$((N+1))
 if bash tests/volta.sh; then echo "  ok    volta.sh restaura só os arquivos/regras do baseline"; else echo "  FALHA volta.sh"; FALHAS=$((FALHAS+1)); fi

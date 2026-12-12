@@ -1054,8 +1054,9 @@ pergunta ATUALIZAR_AGORA "Atualizar o sistema agora (apt full-upgrade)?" \
 "Em VM nova: s. Em servidor já em produção: n — a atualização pode reiniciar serviços.
 Responda s ou n." "s" "$( [[ "$ORIGEM_PADRAO" == "(primeira execução)" ]] && echo sim || echo nao )" val_simnao
 pergunta HORA "Horário da atualização automática diária (HH:MM)" \
-"Só atualizações de segurança. Servidores redundantes (ex.: dois DNS) devem ter horários DIFERENTES." \
-"06:00 no primeiro, 07:00 no segundo" "$(p HORA 07:00)" val_hora
+"Só atualizações de segurança. Escolha de madrugada, fora do pico; servidores redundantes (ex.: dois DNS) com pelo menos 1 h de diferença.
+Um produto instalado depois que traga o próprio horário (drop-in de nome posterior) prevalece sobre este." \
+"03:30 no primeiro, 04:30 no segundo" "$(p HORA 03:30)" val_hora
 segurar_sugestao "$(p ATUALIZA_SEGURAR)"
 pergunta ATUALIZA_SEGURAR "Pacotes que a atualização automática NÃO deve tocar" \
 "Separe por espaço. Pacote segurado NÃO recebe correção de segurança sozinho: use só para o que você atualiza à mão com disciplina.
