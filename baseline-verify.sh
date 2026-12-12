@@ -420,6 +420,20 @@ timer_estado() {
   [[ -n "$TIMER_QUEM" ]] && TIMER_ESTADO=outro
   return 0
 }
+# Pacotes do Package-Blacklist que estão HOJE no 52baseline (separados por espaço; vazio = nenhum). Retorno 1 = arquivo ausente ou ilegível.
+segurar_do_disco() {
+  local arq=${1:-$APT_CONF_52} txt bloco
+  [[ -f "$arq" && -r "$arq" ]] || return 1
+  txt=$(sed 's://.*$::' "$arq" 2>/dev/null | tr '\n' ' ') || return 1
+  [[ "$txt" == *Package-Blacklist* ]] || return 0
+  bloco=$(sed -n 's/.*Unattended-Upgrade::Package-Blacklist[[:space:]]*{\([^}]*\)}.*/=\1/p' <<<"$txt")
+  [[ -n "$bloco" ]] || return 1
+  grep -o '"[^"]*"' <<<"$bloco" | tr -d '"' | paste -sd' ' -
+  return 0
+}
+# O resolvedor segurado fica sem correção automática de segurança: o baseline e o verify AVISAM (nunca bloqueiam; a decisão é do operador).
+SEGURAR_AVISO_UNBOUND="o pacote unbound está fora da atualização automática: o resolvedor não recebe correção de segurança sozinho"
+segurar_tem_unbound() { [[ " $1 " == *" unbound "* ]]; }
 
 # Atualização automática: o arquivo do baseline e o horário EFETIVO. Outro drop-in prevalecendo é AVISO (nunca FALHA).
 timer_confere() { # $1 = HH:MM do baseline.env
@@ -439,6 +453,14 @@ timer_confere() { # $1 = HH:MM do baseline.env
        else avs "Horário efetivo da atualização automática: não consegui ler (systemctl show $TIMER_UNIT -p TimersCalendar)" false; fi;;
   esac
   return 0
+}
+
+# Pacotes segurados: unbound na lista (a do disco; sem o 52baseline legível, a do baseline.env) é AVISO, nunca FALHA.
+segurar_confere_unbound() { # $1 = ATUALIZA_SEGURAR do baseline.env
+  local hoje
+  hoje=$(segurar_do_disco) || hoje=$1
+  segurar_tem_unbound "$hoje" || return 0
+  avs "Pacotes fora da atualização automática: $SEGURAR_AVISO_UNBOUND" false
 }
 
 # --- Cabeçalho: a versão DESTE verify e a de quem aplicou o padrão ---
@@ -564,6 +586,7 @@ chk "Sem reboot automático"                           grep -q 'Automatic-Reboot
 for pk in $(e ATUALIZA_SEGURAR); do
   chk "$pk fora da atualização automática"            grep -q "\"$pk\";" "$APT_CONF_52"
 done
+segurar_confere_unbound "$(e ATUALIZA_SEGURAR)"
 avs "Sem reinício pendente"                           test ! -f /var/run/reboot-required
 
 sec "Disco, relógio, atalhos e Ubuntu Pro"

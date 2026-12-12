@@ -171,8 +171,9 @@ val_usuarios() { # lista de usuários do AllowUsers: nomes simples, existentes, 
   (( tem_adm )) || { echo "    a lista precisa incluir o administrador (${ADMIN_USER:-?}); sem ele você se tranca fora"; return 1; }
   VALOR="$lista"; }
 val_texto()    { [[ -n "$1" && ${#1} -le 64 && "$1" != *[\"\\\$\`]* ]] && VALOR="$1"; }
-val_pacotes()  { # vazio = nenhum
+val_pacotes()  { # vazio, "nenhum" ou "-" = nenhum
   local p r=""
+  case "${1,,}" in nenhum|-) VALOR=""; return 0;; esac
   for p in ${1//,/ }; do [[ "$p" =~ ^[a-z0-9][a-z0-9+.-]+$ ]] || return 1; r+="${r:+ }$p"; done
   VALOR="$r"; return 0; }
 val_redes()    { # lista de IPs/redes separados por espaço ou vírgula
@@ -870,6 +871,20 @@ timer_estado() {
   [[ -n "$TIMER_QUEM" ]] && TIMER_ESTADO=outro
   return 0
 }
+# Pacotes do Package-Blacklist que estão HOJE no 52baseline (separados por espaço; vazio = nenhum). Retorno 1 = arquivo ausente ou ilegível.
+segurar_do_disco() {
+  local arq=${1:-$APT_CONF_52} txt bloco
+  [[ -f "$arq" && -r "$arq" ]] || return 1
+  txt=$(sed 's://.*$::' "$arq" 2>/dev/null | tr '\n' ' ') || return 1
+  [[ "$txt" == *Package-Blacklist* ]] || return 0
+  bloco=$(sed -n 's/.*Unattended-Upgrade::Package-Blacklist[[:space:]]*{\([^}]*\)}.*/=\1/p' <<<"$txt")
+  [[ -n "$bloco" ]] || return 1
+  grep -o '"[^"]*"' <<<"$bloco" | tr -d '"' | paste -sd' ' -
+  return 0
+}
+# O resolvedor segurado fica sem correção automática de segurança: o baseline e o verify AVISAM (nunca bloqueiam; a decisão é do operador).
+SEGURAR_AVISO_UNBOUND="o pacote unbound está fora da atualização automática: o resolvedor não recebe correção de segurança sozinho"
+segurar_tem_unbound() { [[ " $1 " == *" unbound "* ]]; }
 
 # Conteúdo do 10-baseline.conf (stdout). Sem data: regravar com o mesmo horário não muda o arquivo.
 timer_gerar() { # $1 = HH:MM
@@ -890,6 +905,30 @@ timer_migrar() {
   else
     aviso "$TIMER_ANTIGO não é do baseline (conteúdo diferente do que as versões ≤ 2.2.2 gravavam): fica onde está e prevalece sobre o ${TIMER_ARQ##*/}"
   fi
+  return 0
+}
+# Conteúdo do 52baseline (stdout). $1 = pacotes que a atualização automática não toca (vazio = sem a linha do Package-Blacklist)
+apt52_gerar() {
+  local x
+  echo "// Gerado por baseline v$VERSAO em $(date '+%F %T') — não edite à mão; rode o baseline de novo"
+  echo 'Unattended-Upgrade::Automatic-Reboot "false";'
+  if [[ -n "$1" ]]; then
+    printf 'Unattended-Upgrade::Package-Blacklist {'; for x in $1; do printf ' "%s";' "$x"; done; echo ' };'
+  fi
+}
+# O DISCO vence o arquivo de respostas: na reexecução, a sugestão é o que está HOJE no 52baseline quando ele difere do valor salvo no
+# baseline.env (o operador pode ter tirado um pacote à mão), e o baseline diz que diferem. 52baseline ausente ou ilegível = o valor salvo.
+# Preenche SEG_PADRAO (a sugestão) e SEG_NOTA (vazia se os dois são iguais).
+SEG_PADRAO=""; SEG_NOTA=""
+segurar_sugestao() { # $1 = valor salvo no baseline.env
+  local salvo=$1 disco
+  SEG_PADRAO=$salvo; SEG_NOTA=""
+  disco=$(segurar_do_disco) || return 0
+  val_pacotes "$disco" || return 0
+  disco=$VALOR
+  [[ "$(tr ' ' '\n' <<<"$disco" | sort -u)" == "$(tr ' ' '\n' <<<"$salvo" | sort -u)" ]] && return 0
+  SEG_PADRAO=$disco
+  SEG_NOTA="O ${APT_CONF_52##*/} do disco (${disco:-nenhum pacote}) difere do baseline.env (${salvo:-nenhum pacote}): a sugestão é o que está no disco."
   return 0
 }
 agora_hhmm() { date +%H:%M; }      # função à parte: os testes injetam o relógio
@@ -1017,9 +1056,11 @@ Responda s ou n." "s" "$( [[ "$ORIGEM_PADRAO" == "(primeira execução)" ]] && e
 pergunta HORA "Horário da atualização automática diária (HH:MM)" \
 "Só atualizações de segurança. Servidores redundantes (ex.: dois DNS) devem ter horários DIFERENTES." \
 "06:00 no primeiro, 07:00 no segundo" "$(p HORA 07:00)" val_hora
+segurar_sugestao "$(p ATUALIZA_SEGURAR)"
 pergunta ATUALIZA_SEGURAR "Pacotes que a atualização automática NÃO deve tocar" \
-"Separe por espaço. Em servidor DNS use: unbound (reiniciar o unbound zera o cache; atualize-o pelo painel).
-Enter vazio = nenhum." "unbound" "$(p ATUALIZA_SEGURAR)" val_pacotes sim
+"Separe por espaço. Pacote segurado NÃO recebe correção de segurança sozinho: use só para o que você atualiza à mão com disciplina.
+Em servidor com um produto que cuida do reinício dos próprios serviços (ex.: DNS Admin ≥ 0.34), deixe vazio.
+Enter aceita a sugestão; 'nenhum' esvazia a lista.${SEG_NOTA:+$'\n'$SEG_NOTA}" "postgresql-16" "$SEG_PADRAO" val_pacotes sim
 
 # Disco: o instalador do Ubuntu com LVM deixa o LV da raiz menor que o disco. Só pergunta se há > 1 GB livre no VG.
 DISCO_EXPANDIR=""
@@ -1275,6 +1316,7 @@ if timer_antigo_do_baseline "$TIMER_ANTIGO"; then
 else x=$(timer_quem_prevalece); fi
 [[ -n "$x" ]] && aviso "Atualização automática: o drop-in $x (nome posterior, com OnCalendar=) prevalece; o horário do baseline ($HORA) fica como reserva"
 echo "  Fora da auto .......: ${ATUALIZA_SEGURAR:-(nenhum)}"
+segurar_tem_unbound "$ATUALIZA_SEGURAR" && aviso "Fora da auto: $SEGURAR_AVISO_UNBOUND (a decisão é sua: o baseline não bloqueia)"
 if [[ "$DISCO_EXPANDIR" == sim ]]; then echo "  Disco ..............: expandir $DISCO_LV com +$(disco_gb "$DISCO_LIVRE") GB livres do grupo $DISCO_VG (lvextend -r -l +100%FREE)"
 elif [[ "$DISCO_EXPANDIR" == nao ]]; then echo "  Disco ..............: NÃO expandir ($(disco_gb "$DISCO_LIVRE") GB livres no grupo $DISCO_VG ficam sem uso)"
 else echo "  Disco ..............: nada a fazer (sem LVM na raiz ou sem espaço livre no grupo)"; fi
@@ -1359,13 +1401,7 @@ cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 EOF
-{
-  echo "// Gerado por baseline v$VERSAO em $(date '+%F %T') — não edite à mão; rode o baseline de novo"
-  echo 'Unattended-Upgrade::Automatic-Reboot "false";'
-  if [[ -n "$ATUALIZA_SEGURAR" ]]; then
-    printf 'Unattended-Upgrade::Package-Blacklist {'; for x in $ATUALIZA_SEGURAR; do printf ' "%s";' "$x"; done; echo ' };'
-  fi
-} > "$APT_CONF_52"
+apt52_gerar "$ATUALIZA_SEGURAR" > "$APT_CONF_52"
 chmod 644 /etc/apt/apt.conf.d/20auto-upgrades "$APT_CONF_52"
 timer_aplicar "$HORA"
 
@@ -1566,6 +1602,7 @@ echo "=============================================================="
 echo " Concluído. Log: $LOG   Cópias: $BK"
 echo " Respostas (sem senha): $ENV_FILE"
 echo " $TIMER_FRASE"
+segurar_tem_unbound "$ATUALIZA_SEGURAR" && echo " AVISO: $SEGURAR_AVISO_UNBOUND"
 echo
 echo " Próximos passos:  reboot   →   sudo baseline-verify"
 echo "=============================================================="

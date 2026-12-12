@@ -876,15 +876,68 @@ t "verify: arquivo novo com horário diferente do baseline.env → FALHA" grep -
 novo_timer v-alheio; printf '# de outro\n[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:30\n' > "$TD/d/override.conf"; carrega; tv 03:30
 t "verify: override.conf que NÃO é do baseline não conta como arquivo do baseline → FALHA" grep -q '^RES 1 1 0$' "$TD/vout"
 t "verify: o bloco da atualização automática é CÓPIA EXATA do baseline.sh" bash -c '
-  f="timer_antigo_do_baseline timer_efetivo timer_quem_prevalece timer_estado"
-  a=$(source ./baseline.sh; declare -f $f; echo "$APT_CONF_52|$TIMER_UNIT|$TIMER_DIR|$TIMER_ARQ|$TIMER_ANTIGO|$TIMER_DIRS")
-  b=$(source ./baseline-verify.sh; declare -f $f; echo "$APT_CONF_52|$TIMER_UNIT|$TIMER_DIR|$TIMER_ARQ|$TIMER_ANTIGO|$TIMER_DIRS")
+  f="timer_antigo_do_baseline timer_efetivo timer_quem_prevalece timer_estado segurar_do_disco segurar_tem_unbound"
+  a=$(source ./baseline.sh; declare -f $f; echo "$APT_CONF_52|$TIMER_UNIT|$TIMER_DIR|$TIMER_ARQ|$TIMER_ANTIGO|$TIMER_DIRS|$SEGURAR_AVISO_UNBOUND")
+  b=$(source ./baseline-verify.sh; declare -f $f; echo "$APT_CONF_52|$TIMER_UNIT|$TIMER_DIR|$TIMER_ARQ|$TIMER_ANTIGO|$TIMER_DIRS|$SEGURAR_AVISO_UNBOUND")
   [[ -n $a && "$a" == "$b" ]]'
 t "verify: a seção Sistema confere pelo timer_confere (não mais o grep no override.conf)" bash -c 'grep -q "^timer_confere \"\$HORA\"" baseline-verify.sh && ! grep -n "^chk.*override.conf" baseline-verify.sh'
 t "fluxo: a etapa 1 chama timer_aplicar; o resumo (antes de Aplicar?) e o fim dizem o horário que vale" bash -c '
   grep -q "^timer_aplicar \"\$HORA\"" baseline.sh && sed -n "/RESUMO — nada foi alterado/,/read -rp \"Aplicar/p" baseline.sh | grep -q "timer_quem_prevalece" &&
   sed -n "/^echo \" Concluído/,\$p" baseline.sh | grep -q "echo \" \$TIMER_FRASE\""'
 t "a volta automática não inclui a etapa 1: gerar_volta não cita o timer nem o apt" bash -c '! sed -n "/^gerar_volta()/,/^}/p" baseline.sh | grep -nE "TIMER_|apt-daily|APT_CONF|52baseline|override\.conf"'
+
+sec "ATUALIZA_SEGURAR: o disco vence o arquivo de respostas; unbound só avisa"
+SG="$TMP/seg"; mkdir -p "$SG"
+( source ./baseline.sh; apt52_gerar "unbound" ) > "$SG/unbound"; ( source ./baseline.sh; apt52_gerar "" ) > "$SG/vazio"; ( source ./baseline.sh; apt52_gerar "bind9 postgresql-16" ) > "$SG/dois"
+printf '// editado à mão\nUnattended-Upgrade::Automatic-Reboot "false";\nUnattended-Upgrade::Package-Blacklist {\n  "bind9";\n  // "unbound";\n};\n' > "$SG/multilinha"
+printf 'Unattended-Upgrade::Automatic-Reboot "false";\nUnattended-Upgrade::Package-Blacklist { "unbound";\n' > "$SG/quebrado"
+printf 'Unattended-Upgrade::Package-Blacklist { "linux-image-.*"; };\n' > "$SG/regex"
+sug() { no_baseline 'APT_CONF_52=$1; segurar_sugestao "$2"; echo "PADRAO=[$SEG_PADRAO]"; echo "NOTA=[$SEG_NOTA]"' "$1" "$2" > "$SG/out" 2>&1; }
+t "segurar_do_disco lê o que o baseline grava (um, vários, nenhum) e um arquivo editado à mão em várias linhas" no_baseline '
+  [[ $(segurar_do_disco "$1/unbound") == unbound && $(segurar_do_disco "$1/dois") == "bind9 postgresql-16" && -z $(segurar_do_disco "$1/vazio") && $(segurar_do_disco "$1/multilinha") == bind9 ]] && segurar_do_disco "$1/vazio" >/dev/null' "$SG"
+t "segurar_do_disco: arquivo ausente ou bloco sem fechar → ilegível (retorno 1)" no_baseline '! segurar_do_disco "$1/nao-existe" >/dev/null && ! segurar_do_disco "$1/quebrado" >/dev/null' "$SG"
+cp "$SG/vazio" "$SG/52baseline"; sug "$SG/52baseline" unbound
+t "disco SEM o pacote × baseline.env com unbound → sugere o do disco (vazio) e diz que diferem" bash -c 'grep -qx "PADRAO=\[\]" "$1" && grep -qxF "NOTA=[O 52baseline do disco (nenhum pacote) difere do baseline.env (unbound): a sugestão é o que está no disco.]" "$1"' _ "$SG/out"
+cp "$SG/dois" "$SG/52baseline"; sug "$SG/52baseline" unbound
+t "disco com outros pacotes × baseline.env → sugere os do disco e diz" bash -c 'grep -qx "PADRAO=\[bind9 postgresql-16\]" "$1" && grep -qF "O 52baseline do disco (bind9 postgresql-16) difere do baseline.env (unbound)" "$1"' _ "$SG/out"
+sug "$SG/unbound" unbound
+t "disco e baseline.env iguais → o valor salvo, em silêncio" bash -c 'grep -qx "PADRAO=\[unbound\]" "$1" && grep -qx "NOTA=\[\]" "$1"' _ "$SG/out"
+sug "$SG/dois" "postgresql-16 bind9"
+t "mesmos pacotes em outra ordem → iguais, em silêncio" bash -c 'grep -qx "PADRAO=\[postgresql-16 bind9\]" "$1" && grep -qx "NOTA=\[\]" "$1"' _ "$SG/out"
+sug "$SG/vazio" ""
+t "os dois vazios → vazio, em silêncio" bash -c 'grep -qx "PADRAO=\[\]" "$1" && grep -qx "NOTA=\[\]" "$1"' _ "$SG/out"
+sug "$SG/nao-existe" unbound
+t "52baseline ausente → o valor salvo, como antes" bash -c 'grep -qx "PADRAO=\[unbound\]" "$1" && grep -qx "NOTA=\[\]" "$1"' _ "$SG/out"
+sug "$SG/quebrado" bind9
+t "52baseline ilegível (bloco sem fechar) → o valor salvo" bash -c 'grep -qx "PADRAO=\[bind9\]" "$1" && grep -qx "NOTA=\[\]" "$1"' _ "$SG/out"
+sug "$SG/regex" bind9
+t "52baseline com algo que não é nome de pacote (expressão) → o valor salvo" bash -c 'grep -qx "PADRAO=\[bind9\]" "$1" && grep -qx "NOTA=\[\]" "$1"' _ "$SG/out"
+t "a pergunta sugere SEG_PADRAO (não mais o p ATUALIZA_SEGURAR direto) e mostra a nota" bash -c '
+  grep -B1 "^pergunta ATUALIZA_SEGURAR" baseline.sh | grep -q "^segurar_sugestao \"\$(p ATUALIZA_SEGURAR)\"" && sed -n "/^pergunta ATUALIZA_SEGURAR/,/val_pacotes sim/p" baseline.sh | grep -q "SEG_NOTA.*\"\$SEG_PADRAO\" val_pacotes sim"'
+t "o texto da pergunta não recomenda mais unbound (nem como exemplo) e traz a explicação nova" bash -c '
+  p=$(sed -n "/^pergunta ATUALIZA_SEGURAR/,/val_pacotes sim/p" baseline.sh); ! grep -q "use: unbound" baseline.sh && ! grep -qi "unbound" <<<"$p" &&
+  grep -qF "Pacote segurado NÃO recebe correção de segurança sozinho: use só para o que você atualiza à mão com disciplina." <<<"$p" &&
+  grep -qF "Em servidor com um produto que cuida do reinício dos próprios serviços (ex.: DNS Admin ≥ 0.34), deixe vazio." <<<"$p"'
+t "padrão de 1.ª execução continua vazio"   no_baseline 'declare -A PADRAO=(); p() { echo "${PADRAO[$1]:-${2:-}}"; }; APT_CONF_52=/nao/existe; segurar_sugestao "$(p ATUALIZA_SEGURAR)"; [[ -z $SEG_PADRAO && -z $SEG_NOTA ]]'
+t "'nenhum' e '-' esvaziam a lista (dá para tirar um pacote sugerido); nomes continuam valendo" no_baseline 'val_pacotes nenhum && [[ -z $VALOR ]] && val_pacotes - && [[ -z $VALOR ]] && val_pacotes "bind9,postgresql-16" && [[ $VALOR == "bind9 postgresql-16" ]] && ! val_pacotes "Bind9" && ! val_pacotes "a;b"'
+t "arquivo de respostas: ATUALIZA_SEGURAR vazio, 'nenhum' e lista" no_baseline 'declare -A RESP=([ATUALIZA_SEGURAR]=""); pergunta ATUALIZA_SEGURAR T "" "" "unbound" val_pacotes sim >/dev/null; [[ -z $ATUALIZA_SEGURAR ]]
+  declare -A RESP=([ATUALIZA_SEGURAR]="nenhum"); pergunta ATUALIZA_SEGURAR T "" "" "unbound" val_pacotes sim >/dev/null; [[ -z $ATUALIZA_SEGURAR ]]
+  declare -A RESP=([ATUALIZA_SEGURAR]="bind9 unbound"); pergunta ATUALIZA_SEGURAR T "" "" "" val_pacotes sim >/dev/null; [[ $ATUALIZA_SEGURAR == "bind9 unbound" ]]'
+t "com unbound na resposta: AVISO no resumo (antes de Aplicar?) e no fim; nunca bloqueia" bash -c '
+  ( source ./baseline.sh; segurar_tem_unbound "bind9 unbound" && segurar_tem_unbound unbound && ! segurar_tem_unbound "" && ! segurar_tem_unbound "unbound-anchor libunbound8" &&
+    [[ $SEGURAR_AVISO_UNBOUND == *"o resolvedor não recebe correção de segurança sozinho"* ]] ) &&
+  sed -n "/RESUMO — nada foi alterado/,/read -rp \"Aplicar/p" baseline.sh | grep -q "segurar_tem_unbound \"\$ATUALIZA_SEGURAR\" && aviso \"Fora da auto: \$SEGURAR_AVISO_UNBOUND" &&
+  sed -n "/^echo \" Concluído/,\$p" baseline.sh | grep -q "segurar_tem_unbound" && ! grep -nE "segurar_tem_unbound[^#]*(pare|exit)" baseline.sh'
+t "apt52_gerar: com pacotes grava o Package-Blacklist; sem pacotes, só o Automatic-Reboot" bash -c 'grep -qx "Unattended-Upgrade::Package-Blacklist { \"bind9\"; \"postgresql-16\"; };" "$1/dois" && ! grep -q Package-Blacklist "$1/vazio" && grep -qx "Unattended-Upgrade::Automatic-Reboot \"false\";" "$1/vazio"' _ "$SG"
+vu() { no_verify 'APT_CONF_52=$1; PASS=0; FAIL=0; AVISO=0; segurar_confere_unbound "$2"; echo "RES $PASS $FAIL $AVISO"' "$1" "$2" > "$SG/vout" 2>&1; }
+vu "$SG/unbound" unbound
+t "verify: unbound no 52baseline → AVISO \"o resolvedor não recebe correção de segurança sozinho\", nunca FALHA" bash -c 'grep -qx "RES 0 0 1" "$1" && grep -F "[AVISO]" "$1" | grep -qF "o resolvedor não recebe correção de segurança sozinho"' _ "$SG/vout"
+vu "$SG/vazio" unbound
+t "verify: unbound só no baseline.env (já tirado do disco) → sem o aviso" grep -qx "RES 0 0 0" "$SG/vout"
+vu "$SG/nao-existe" unbound
+t "verify: 52baseline ausente → vale a lista do baseline.env (AVISO)" grep -qx "RES 0 0 1" "$SG/vout"
+vu "$SG/dois" "bind9 postgresql-16"
+t "verify: sem unbound → nada" grep -qx "RES 0 0 0" "$SG/vout"
 
 sec "volta.sh: restaura SÓ o que o baseline grava (tests/volta.sh)"
 N=$((N+1))
