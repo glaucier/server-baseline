@@ -33,7 +33,15 @@ Baixe a v2.3.0 e rode `sudo bash baseline.sh` como sempre. Na etapa 1, a reexecu
 | `unbound` ainda no `52baseline` | a sugestão continua `unbound` (a decisão é sua), com AVISO no resumo; para tirar, responda `nenhum` (ou a lista sem ele) |
 | `HORA` salvo (ex.: 06:00 ou 07:00) | continua sendo a sugestão; o padrão 03:30 só vale na 1.ª execução. Se a mudança de horário fizer o horário efetivo já ter passado no dia, o baseline avisa antes de reagendar |
 
-Até a reexecução, o `baseline-verify` da v2.3.0 mostra AVISO "rode o baseline para migrar" em servidor que ainda tem o `override.conf` do baseline, e FALHA em "Atualização automática às HH:MM" onde o `override.conf` já foi movido à mão (não há mais arquivo do baseline) e em "unbound fora da atualização automática" onde o pacote foi tirado do `52baseline` mas ainda consta no `baseline.env` (essa conferência não mudou): rodar o baseline resolve os três.
+Até a reexecução, o `baseline-verify` da v2.3.0 **não reprova** o que foi ajustado à mão; só avisa, e rodar o baseline limpa os avisos:
+
+| O que há no servidor | `baseline-verify` antes da reexecução |
+|---|---|
+| ainda o `override.conf` do baseline | AVISO "rode o baseline para migrar" |
+| `override.conf` já movido à mão e o drop-in de um produto prevalecendo | AVISO "o arquivo de reserva do baseline não existe; vale o horário de `<arquivo>`; rode o baseline para recriá-lo" |
+| `override.conf` já movido à mão e **nenhum** outro drop-in com horário | FALHA em "Atualização automática às HH:MM" (não há horário do baseline nem de ninguém) |
+| pacote no `baseline.env` que foi tirado do `52baseline` | AVISO "o disco difere do baseline.env: `<pacote>` foi tirado do 52baseline; a reexecução do baseline alinha" |
+| `52baseline` ausente ou ilegível | FALHA, como antes |
 
 ## Checklist do teste nos servidores
 
@@ -45,7 +53,7 @@ Até a reexecução, o `baseline-verify` da v2.3.0 mostra AVISO "rode o baseline
 
 ```
 6ad453d6eb52e1b33cdcb3999c7fe1076b1588e002b843244237c09ba52900d8  baseline.sh
-27a5b500e9307354c858caf9ad06994c4c589fee399fcb10f1aaee7c55a4f361  baseline-verify.sh
+cff9badcde992a1d67ba399d610eb4b1d916b91fb430fe49552d0f71accdf221  baseline-verify.sh
 ```
 
 ```bash

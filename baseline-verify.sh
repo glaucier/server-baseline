@@ -438,14 +438,17 @@ segurar_tem_unbound() { [[ " $1 " == *" unbound "* ]]; }
 # Atualização automática: o arquivo do baseline e o horário EFETIVO. Outro drop-in prevalecendo é AVISO (nunca FALHA).
 timer_confere() { # $1 = HH:MM do baseline.env
   local h=$1 novo=${TIMER_ARQ##*/}
+  timer_estado "$h"
   if grep -qx "OnCalendar=\*-\*-\* $h" "$TIMER_ARQ" 2>/dev/null; then
     chk "Atualização automática às $h ($novo)" true
   elif timer_antigo_do_baseline "$TIMER_ANTIGO" && grep -qx "OnCalendar=\*-\*-\* $h" "$TIMER_ANTIGO"; then
     avs "Atualização automática às $h: ainda no ${TIMER_ANTIGO##*/} das versões ≤ 2.2.2, que prevalece sobre o drop-in de qualquer produto — rode o baseline para migrar para o $novo" false
+  elif [[ ! -e "$TIMER_ARQ" ]] && ! timer_antigo_do_baseline "$TIMER_ANTIGO" && [[ "$TIMER_ESTADO" == outro ]]; then
+    # nem o arquivo novo nem o antigo do baseline (ex.: o override.conf foi movido à mão), mas a atualização automática tem horário: o de outro drop-in
+    avs "Atualização automática às $h: o arquivo de reserva do baseline não existe; vale o horário de $TIMER_QUEM; rode o baseline para recriá-lo" false
   else
     chk "Atualização automática às $h ($TIMER_ARQ)" false
   fi
-  timer_estado "$h"
   case $TIMER_ESTADO in
     ok)    chk "Horário efetivo da atualização automática: $h (o do baseline)" true;;
     outro) avs "Horário efetivo da atualização automática: vale o de $TIMER_QUEM ($TIMER_EF); o do baseline ($h) fica como reserva" false;;
@@ -455,6 +458,18 @@ timer_confere() { # $1 = HH:MM do baseline.env
   return 0
 }
 
+# Pacotes segurados do baseline.env contra o 52baseline. Pacote que NÃO está mais no disco (o operador tirou à mão: ele voltou a receber
+# correção de segurança) é AVISO, nunca FALHA; 52baseline ausente ou ilegível continua FALHA.
+segurar_confere() { # $1 = ATUALIZA_SEGURAR do baseline.env
+  local pk disco legivel=0
+  disco=$(segurar_do_disco "$APT_CONF_52") && legivel=1
+  for pk in $1; do
+    if (( ! legivel )); then chk "$pk fora da atualização automática (${APT_CONF_52##*/} ausente ou ilegível)" false
+    elif [[ " $disco " == *" $pk "* ]]; then chk "$pk fora da atualização automática" true
+    else avs "$pk fora da atualização automática — o disco difere do baseline.env: $pk foi tirado do ${APT_CONF_52##*/}; a reexecução do baseline alinha" false; fi
+  done
+  return 0
+}
 # Pacotes segurados: unbound na lista (a do disco; sem o 52baseline legível, a do baseline.env) é AVISO, nunca FALHA.
 segurar_confere_unbound() { # $1 = ATUALIZA_SEGURAR do baseline.env
   local hoje
@@ -583,9 +598,7 @@ chk "unattended-upgrades instalado"                   dpkg -s unattended-upgrade
 timer_confere "$HORA"
 chk "Timer apt-daily-upgrade ativo"                   systemctl is-active --quiet apt-daily-upgrade.timer
 chk "Sem reboot automático"                           grep -q 'Automatic-Reboot "false"' "$APT_CONF_52"
-for pk in $(e ATUALIZA_SEGURAR); do
-  chk "$pk fora da atualização automática"            grep -q "\"$pk\";" "$APT_CONF_52"
-done
+segurar_confere "$(e ATUALIZA_SEGURAR)"
 segurar_confere_unbound "$(e ATUALIZA_SEGURAR)"
 avs "Sem reinício pendente"                           test ! -f /var/run/reboot-required
 

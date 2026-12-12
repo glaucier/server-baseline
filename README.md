@@ -146,7 +146,9 @@ outro conteúdo o arquivo não é dele: fica onde está, e o baseline avisa que 
 diferem. `52baseline` ausente ou ilegível: vale o valor salvo.
 
 `baseline-verify`: "Atualização automática às HH:MM" confere o `10-baseline.conf` (o `override.conf` antigo, no formato do baseline, é **AVISO**
-"rode o baseline para migrar"; nenhum dos dois é FALHA); o item **horário efetivo** é OK quando vale o do baseline e **AVISO, nunca FALHA**, com o nome do
+"rode o baseline para migrar"; sem nenhum dos dois é FALHA, salvo quando outro drop-in prevalece: aí é **AVISO** "o arquivo de reserva do baseline não existe;
+vale o horário de <arquivo>; rode o baseline para recriá-lo"); pacote do `baseline.env` que foi tirado do `52baseline` também é **AVISO** ("o disco difere do
+baseline.env"), e `52baseline` ausente ou ilegível continua FALHA; o item **horário efetivo** é OK quando vale o do baseline e **AVISO, nunca FALHA**, com o nome do
 arquivo, quando outro prevalece.
 
 ## Agente do virtualizador (detectado sozinho)

@@ -875,6 +875,12 @@ novo_timer v-hora; ( source ./baseline.sh; timer_gerar 04:30 ) > "$TD/d/10-basel
 t "verify: arquivo novo com horário diferente do baseline.env → FALHA" grep -q '^RES 0 1 ' "$TD/vout"
 novo_timer v-alheio; printf '# de outro\n[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:30\n' > "$TD/d/override.conf"; carrega; tv 03:30
 t "verify: override.conf que NÃO é do baseline não conta como arquivo do baseline → FALHA" grep -q '^RES 1 1 0$' "$TD/vout"
+novo_timer v-sem-reserva; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:48\n' > "$TD/d/janela-madrugada.conf"; carrega; tv 03:30
+t "verify: sem arquivo do baseline, MAS outro drop-in prevalece → AVISO \"o arquivo de reserva do baseline não existe\", nunca FALHA" bash -c 'grep -qx "RES 0 0 2" "$1" && grep -F "[AVISO]" "$1" | grep -qF "Atualização automática às 03:30: o arquivo de reserva do baseline não existe; vale o horário de janela-madrugada.conf; rode o baseline para recriá-lo"' _ "$TD/vout"
+novo_timer v-sem-reserva-anterior; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:48\n' > "$TD/d/05-antes.conf"; carrega; tv 03:30
+t "verify: sem arquivo do baseline e sem outro PREVALECENDO (drop-in de nome anterior não conta) → continua FALHA" bash -c 'grep -q "^RES 0 1 " "$1" && ! grep -qF "arquivo de reserva" "$1"' _ "$TD/vout"
+novo_timer v-hora-outro; ( source ./baseline.sh; timer_gerar 04:30 ) > "$TD/d/10-baseline.conf"; printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:48\n' > "$TD/d/janela-madrugada.conf"; carrega; tv 03:30
+t "verify: 10-baseline.conf EXISTE com horário diferente do baseline.env → FALHA, mesmo com outro prevalecendo" grep -qx 'RES 0 1 1' "$TD/vout"
 t "verify: o bloco da atualização automática é CÓPIA EXATA do baseline.sh" bash -c '
   f="timer_antigo_do_baseline timer_efetivo timer_quem_prevalece timer_estado segurar_do_disco segurar_tem_unbound"
   a=$(source ./baseline.sh; declare -f $f; echo "$APT_CONF_52|$TIMER_UNIT|$TIMER_DIR|$TIMER_ARQ|$TIMER_ANTIGO|$TIMER_DIRS|$SEGURAR_AVISO_UNBOUND")
@@ -929,6 +935,18 @@ t "com unbound na resposta: AVISO no resumo (antes de Aplicar?) e no fim; nunca 
   sed -n "/RESUMO — nada foi alterado/,/read -rp \"Aplicar/p" baseline.sh | grep -q "segurar_tem_unbound \"\$ATUALIZA_SEGURAR\" && aviso \"Fora da auto: \$SEGURAR_AVISO_UNBOUND" &&
   sed -n "/^echo \" Concluído/,\$p" baseline.sh | grep -q "segurar_tem_unbound" && ! grep -nE "segurar_tem_unbound[^#]*(pare|exit)" baseline.sh'
 t "apt52_gerar: com pacotes grava o Package-Blacklist; sem pacotes, só o Automatic-Reboot" bash -c 'grep -qx "Unattended-Upgrade::Package-Blacklist { \"bind9\"; \"postgresql-16\"; };" "$1/dois" && ! grep -q Package-Blacklist "$1/vazio" && grep -qx "Unattended-Upgrade::Automatic-Reboot \"false\";" "$1/vazio"' _ "$SG"
+vs() { no_verify 'APT_CONF_52=$1; PASS=0; FAIL=0; AVISO=0; segurar_confere "$2"; echo "RES $PASS $FAIL $AVISO"' "$1" "$2" > "$SG/vout" 2>&1; }
+cp "$SG/vazio" "$SG/52baseline"; vs "$SG/52baseline" unbound
+t "verify: pacote no baseline.env que NÃO está mais no 52baseline → AVISO \"o disco difere do baseline.env\", não FALHA" bash -c 'grep -qx "RES 0 0 1" "$1" && grep -F "[AVISO]" "$1" | grep -qF "o disco difere do baseline.env: unbound foi tirado do 52baseline; a reexecução do baseline alinha"' _ "$SG/vout"
+cp "$SG/dois" "$SG/52baseline"; vs "$SG/52baseline" "bind9 unbound postgresql-16"
+t "verify: só o pacote tirado vira AVISO; os que continuam no disco são OK" bash -c 'grep -qx "RES 2 0 1" "$1" && grep -F "[AVISO]" "$1" | grep -qF "unbound foi tirado"' _ "$SG/vout"
+vs "$SG/dois" "bind9 postgresql-16"
+t "verify: pacotes do baseline.env todos no 52baseline → OK" grep -qx "RES 2 0 0" "$SG/vout"
+vs "$SG/nao-existe" unbound
+t "verify: 52baseline AUSENTE → continua FALHA" bash -c 'grep -qx "RES 0 1 0" "$1" && grep -qF "[FALHA]" "$1"' _ "$SG/vout"
+vs "$SG/quebrado" unbound
+t "verify: 52baseline ILEGÍVEL (bloco sem fechar) → continua FALHA" grep -qx "RES 0 1 0" "$SG/vout"
+t "verify: a seção Sistema confere os pacotes pelo segurar_confere" bash -c 'grep -q "^segurar_confere \"\$(e ATUALIZA_SEGURAR)\"" baseline-verify.sh && ! grep -n "^for pk in \$(e ATUALIZA_SEGURAR)" baseline-verify.sh'
 vu() { no_verify 'APT_CONF_52=$1; PASS=0; FAIL=0; AVISO=0; segurar_confere_unbound "$2"; echo "RES $PASS $FAIL $AVISO"' "$1" "$2" > "$SG/vout" 2>&1; }
 vu "$SG/unbound" unbound
 t "verify: unbound no 52baseline → AVISO \"o resolvedor não recebe correção de segurança sozinho\", nunca FALHA" bash -c 'grep -qx "RES 0 0 1" "$1" && grep -F "[AVISO]" "$1" | grep -qF "o resolvedor não recebe correção de segurança sozinho"' _ "$SG/vout"
